@@ -332,9 +332,29 @@ export default function StudentDashboard() {
     setLoading("");
   }
 
+  // Initial page load
   useEffect(() => {
     loadData();
   }, []);
+
+  // 🟢 PERFORMANCE FIX: Lightweight 5-second polling for active session discovery
+  // This prevents 500 students from hitting "F5" at the same time and DDOSing the server
+  useEffect(() => {
+    if (currentView === "DASHBOARD" && !activeSession) {
+      const intervalId = setInterval(async () => {
+        try {
+          const sessRes = await getActiveSessionForStudent();
+          if (sessRes.success && sessRes.data) {
+            setActiveSession(sessRes.data);
+          }
+        } catch (e) {
+          console.error("Polling error", e);
+        }
+      }, 5000); // Check every 5 seconds silently in the background
+      
+      return () => clearInterval(intervalId);
+    }
+  }, [currentView, activeSession]);
 
   async function handleFormSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -1738,12 +1758,13 @@ export default function StudentDashboard() {
                   <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-700 flex items-center justify-center mx-auto shadow-inner">
                     <KeyRound className="w-6 h-6" />
                   </div>
-                  <h4 className="text-sm font-black text-[#0F2547]">Enter 6-Char Session Code</h4>
+                  {/* 🟢 UX FIX: Changed label to match backend 8-character generation logic */}
+                  <h4 className="text-sm font-black text-[#0F2547]">Enter Session PIN</h4>
                   <input 
                     type="text" 
                     value={attendanceCode}
                     onChange={(e) => setAttendanceCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. CYBER6" 
+                    placeholder="e.g. E4A91B2F" 
                     className="clay-input w-full px-4 py-3 text-center text-lg font-black tracking-widest uppercase text-purple-900"
                   />
                   <button 

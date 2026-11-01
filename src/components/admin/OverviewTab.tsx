@@ -35,9 +35,11 @@ import {
 } from "lucide-react";
 import { getOverviewMetrics, getClubEvents, createClubEvent, deleteClubEvent } from "@/actions/admin";
 import { motion, AnimatePresence } from "framer-motion";
+import { useRouter } from "next/navigation";
 
 interface OverviewTabProps {
-  navigateTo: (tab: "OVERVIEW" | "WORKFLOW" | "TEAM" | "COMMUNICATION" | "SETTINGS" | "INBOX" | "ATTENDANCE") => void;
+  navigateTo?: (tab: "OVERVIEW" | "WORKFLOW" | "TEAM" | "COMMUNICATION" | "SETTINGS" | "INBOX" | "ATTENDANCE") => void;
+  onNavigateToTab?: (tab: "OVERVIEW" | "TEAM" | "INBOX") => void;
   slot?: any;
   applications?: any[];
   pendingRequestsCount?: number;
@@ -47,12 +49,14 @@ interface OverviewTabProps {
 
 export default function OverviewTab({ 
   navigateTo,
+  onNavigateToTab,
   slot,
   applications = [],
   pendingRequestsCount = 0,
   pendingTeamCount = 0,
   isLiveSessionActive = false
 }: OverviewTabProps) {
+  const router = useRouter();
   const [metrics, setMetrics] = useState({ totalUsers: 0, activeForms: 0, totalSubmissions: 0, todayEvents: 0 });
   const [events, setEvents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -207,7 +211,7 @@ export default function OverviewTab({
   const selectedStudents = slot?.selectedTrainees || [];
 
   return (
-    <div className="space-y-6 animate-in fade-in pb-16">
+    <div className="w-full space-y-6 animate-in fade-in pb-16">
       
       {/* Toast message inside overview */}
       {toastMessage && (
@@ -684,7 +688,7 @@ export default function OverviewTab({
           {/* Bottom Action Area */}
           <div className="pt-5 mt-4 border-t border-blue-200/60">
             <button
-              onClick={() => navigateTo("ATTENDANCE")}
+              onClick={() => navigateTo ? navigateTo("ATTENDANCE") : router.push("/admin/operations")}
               className="w-full clay-btn-primary py-3.5 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:shadow-lg transition-all"
             >
               <ScanLine className="w-4 h-4" />
@@ -799,7 +803,7 @@ export default function OverviewTab({
 
             {/* Pipeline Action 1: Presenter Workflow */}
             <div 
-              onClick={() => navigateTo("WORKFLOW")}
+              onClick={() => navigateTo ? navigateTo("WORKFLOW") : router.push("/admin/operations")}
               className="p-3 rounded-2xl bg-white/90 border border-blue-100 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all flex items-center justify-between mb-2.5 group"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -818,7 +822,7 @@ export default function OverviewTab({
 
             {/* Pipeline Action 2: Team Access Approvals */}
             <div 
-              onClick={() => navigateTo("TEAM")}
+              onClick={() => onNavigateToTab ? onNavigateToTab("TEAM") : navigateTo ? navigateTo("TEAM") : router.push("/admin/dashboard")}
               className="p-3 rounded-2xl bg-white/90 border border-blue-100 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all flex items-center justify-between mb-2.5 group"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -842,7 +846,7 @@ export default function OverviewTab({
 
             {/* Pipeline Action 3: Communications Hub */}
             <div 
-              onClick={() => navigateTo("COMMUNICATION")}
+              onClick={() => navigateTo ? navigateTo("COMMUNICATION") : router.push("/admin/operations")}
               className="p-3 rounded-2xl bg-white/90 border border-blue-100 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all flex items-center justify-between group"
             >
               <div className="flex items-center gap-3 min-w-0">

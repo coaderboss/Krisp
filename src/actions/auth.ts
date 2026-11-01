@@ -167,7 +167,7 @@ export async function verifyAdminOTPAndLogin(formData: FormData) {
   await prisma.twoFactorToken.delete({ where: { id: existingToken.id } });
 
   try {
-    await signIn("credentials", { email, password, redirectTo: "/admin" });
+    await signIn("credentials", { email, password, redirectTo: "/admin/dashboard" });
   } catch (error) {
     if (error instanceof AuthError) {
       return { error: "Final authentication phase failed. Please verify your credentials." };

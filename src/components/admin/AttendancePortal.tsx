@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { ScanLine, Clock, StopCircle, Users, CheckCircle2, Play, Database, ChevronLeft, History, Search, FileText, QrCode, Trash2 } from "lucide-react";
 import { createAttendanceSession, getLiveAdminSession, stopSession, getPastSessions, getSessionRecords, deleteSession, reactivateSession } from "@/actions/attendance";
 import { motion, AnimatePresence } from "framer-motion";
+import { QRCodeSVG } from "qrcode.react"; // 🟢 Added local QR generation library
 
 export default function AttendancePortal({ onClose }: { onClose: () => void }) {
   // --- LIVE SESSION STATES ---
@@ -285,13 +286,15 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                   <div className="bg-slate-50 border border-slate-200 p-6 rounded-3xl flex flex-col items-center shadow-inner">
                     <p className="text-[10px] font-black text-slate-400 uppercase mb-3 tracking-widest">Scan QR Code</p>
                     <div className="w-48 h-48 bg-white border-4 border-slate-800 rounded-xl flex items-center justify-center p-2 overflow-hidden">
-  {/* Using a fast public API to generate Dynamic QR based on secure payload */}
-  <img 
-    src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(activeSession.qrPayload)}`} 
-    alt="Secure Session QR" 
-    className="w-full h-full object-contain"
-  />
-</div>
+                      {/* 🟢 OPTIMIZATION 5: Used secure local generation to prevent lag/firewall blocks */}
+                      <QRCodeSVG 
+                        value={activeSession.qrPayload} 
+                        size={176} // Fits perfectly inside the 48x48 (192px) container
+                        level="H" 
+                        includeMargin={false}
+                        className="w-full h-full"
+                      />
+                    </div>
                   </div>
                 )}
               </div>

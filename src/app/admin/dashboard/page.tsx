@@ -3,84 +3,39 @@
 import { useState, useEffect } from "react";
 import { 
   LayoutDashboard, 
-  Video, 
   Users, 
-  Send, 
-  Settings as SettingsIcon, 
   Bell, 
+  RefreshCw, 
+  ShieldCheck, 
+  Eye, 
   CheckCircle, 
   XCircle, 
-  Eye, 
+  X, 
   Type, 
   List, 
   CheckSquare, 
-  Upload, 
-  ArrowRight,
-  ScanLine,
-  RefreshCw,
-  Sparkles,
-  ShieldCheck,
-  Radio,
-  SlidersHorizontal,
-  X
+  Upload 
 } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
 import OverviewTab from "@/components/admin/OverviewTab";
-import WorkflowTab from "@/components/admin/WorkflowTab";
 import TeamTab from "@/components/admin/TeamTab";
-import CommunicationTab from "@/components/admin/CommunicationTab";
-import SettingsTab from "@/components/admin/SettingsTab";
-import AttendancePortal from "@/components/admin/AttendancePortal";
 import { getPendingRequests, approveRequest, rejectRequest } from "@/actions/requests";
 import { fetchTeamData } from "@/actions/team";
-import { getOrCreateCurrentSlot, fetchAllApplications } from "@/actions/admin";
 import { getLiveAdminSession } from "@/actions/attendance";
-import { motion, AnimatePresence } from "framer-motion";
+import { getAllFormsAdmin } from "@/actions/settings";
+import { getOrCreateCurrentSlot } from "@/actions/admin";
 
-type Trainee = {
-  id: string;
-  course?: string | null;     
-  semester?: string | null;   
-  topicInterested: string;
-  status: string;
-  appliedAt: Date;
-  weeklySlotId: string | null;
-  user: { name: string; email: string; };
-  dynamicData?: string | null;
-  highlightedData?: string | null;
-  name?: string;
-  email?: string;
-  formId?: string;
-};
+export default function AdminDashboardPage() {
+  const [subTab, setSubTab] = useState<"OVERVIEW" | "TEAM" | "INBOX">("OVERVIEW");
 
-type Slot = {
-  id: string;
-  theme: string | null;
-  isPublished: boolean;
-  selectedTrainees: Trainee[];
-  weekStartDate?: Date;
-  weekEndDate?: Date;
-};
-
-export default function AdminDashboardClient({ 
-  initialSlot, 
-  initialApplications,
-  initialFormFields
-}: { 
-  initialSlot: Slot; 
-  initialApplications: Trainee[];
-  initialFormFields: any[];
-}) {
-  const [activeTab, setActiveTab] = useState<"OVERVIEW" | "WORKFLOW" | "TEAM" | "COMMUNICATION" | "SETTINGS" | "INBOX" | "ATTENDANCE">("OVERVIEW");
-  
-  // Dynamic in-memory state (eliminates full page reloads)
-  const [slot, setSlot] = useState<Slot>(initialSlot);
-  const [applications, setApplications] = useState<Trainee[]>(initialApplications);
-  const [formFields, setFormFields] = useState<any[]>(initialFormFields);
-
-  // Badge notification states
+  // Dynamic state for live governance and notifications
+  const [slot, setSlot] = useState<any>(null);
   const [pendingRequests, setPendingRequests] = useState<any[]>([]);
   const [pendingTeamCount, setPendingTeamCount] = useState<number>(0);
   const [isLiveSessionActive, setIsLiveSessionActive] = useState<boolean>(false);
+  const [formFields, setFormFields] = useState<any[]>([]);
+  
+  // Interactive UI states
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [loadingReqId, setLoadingReqId] = useState<string>("");
   const [viewingPayload, setViewingPayload] = useState<any | null>(null);
@@ -91,48 +46,56 @@ export default function AdminDashboardClient({
     setTimeout(() => setToast(null), 4500);
   }
 
-  // Load badge data on mount
+  // Load live counts and data on mount
   useEffect(() => {
-    loadAllBadges();
+    loadDashboardData();
   }, []);
 
-  useEffect(() => {
-    if (activeTab === "INBOX") {
-      loadRequests();
+  async function loadDashboardData() {
+    setIsSyncing(true);
+    try {
+      await Promise.all([
+        loadRequests(),
+        loadTeamData(),
+        checkLiveAttendance(),
+        loadFormSchema(),
+        loadSlotData()
+      ]);
+    } finally {
+      setIsSyncing(false);
     }
-  }, [activeTab]);
+  }
 
-  async function loadAllBadges() {
-    await Promise.all([
-      loadRequests(),
-      loadPendingTeam(),
-      checkActiveAttendance()
-    ]);
+  async function loadSlotData() {
+    try {
+      const currentSlot = await getOrCreateCurrentSlot();
+      if (currentSlot) setSlot(currentSlot);
+    } catch {}
   }
 
   async function loadRequests() {
     try {
       const res = await getPendingRequests();
-      if (res.success && res.data) {
+      if (res?.success && res.data) {
         setPendingRequests(res.data);
       }
     } catch {}
   }
 
-  async function loadPendingTeam() {
+  async function loadTeamData() {
     try {
-      const teamRes = await fetchTeamData();
-      if (teamRes.success && teamRes.data) {
-        const pending = teamRes.data.filter((u: any) => u.role === "EXECUTIVE" && !u.isApproved).length;
+      const res = await fetchTeamData();
+      if (res?.success && res.data) {
+        const pending = res.data.filter((u: any) => u.role === "EXECUTIVE" && !u.isApproved).length;
         setPendingTeamCount(pending);
       }
     } catch {}
   }
 
-  async function checkActiveAttendance() {
+  async function checkLiveAttendance() {
     try {
       const sessRes = await getLiveAdminSession();
-      if (sessRes.success && sessRes.data && sessRes.data.isActive) {
+      if (sessRes?.success && sessRes.data && sessRes.data.isActive) {
         setIsLiveSessionActive(true);
       } else {
         setIsLiveSessionActive(false);
@@ -140,59 +103,47 @@ export default function AdminDashboardClient({
     } catch {}
   }
 
-  // Smooth background datastream sync without page reload
-  async function syncAllData() {
-    setIsSyncing(true);
+  async function loadFormSchema() {
     try {
-      const [slotData, appsRes] = await Promise.all([
-        getOrCreateCurrentSlot(),
-        fetchAllApplications(),
-        loadAllBadges()
-      ]);
-
-      if (slotData) setSlot(slotData as Slot);
-      if (appsRes.success && appsRes.data) {
-        const filteredApps = appsRes.data.filter((a: any) => a.weeklySlotId !== undefined && a.status !== "RECORDED");
-        setApplications(filteredApps);
+      const formsRes = await getAllFormsAdmin();
+      if (formsRes?.success && formsRes.data) {
+        const master = formsRes.data.find((f: any) => f.isMaster) || formsRes.data[0];
+        if (master?.questions) {
+          setFormFields(master.questions);
+        }
       }
-      notify("Datastream synced successfully.", "success");
-    } catch (e) {
-      notify("Failed to sync latest data.", "error");
-    } finally {
-      setIsSyncing(false);
-    }
+    } catch {}
   }
 
-  // In-memory request approval (No full page reload!)
+  // Live approval execution with in-memory update
   async function handleApprove(id: string) {
     setLoadingReqId(id);
     try {
       const res = await approveRequest(id);
       if (res.success) {
-        setPendingRequests(prev => prev.filter(req => req.id !== id));
+        setPendingRequests((prev) => prev.filter((req) => req.id !== id));
         setViewingPayload(null);
-        notify(res.message || "Request approved & changes applied live!", "success");
-        // Refetch slot and applications seamlessly
-        await syncAllData();
+        notify(res.message || "Request approved and executed successfully!", "success");
+        loadDashboardData();
       } else {
         notify(res.error || "Approval execution failed", "error");
       }
-    } catch (e) {
+    } catch {
       notify("Network error while approving request", "error");
     } finally {
       setLoadingReqId("");
     }
   }
 
-  // In-memory request rejection
+  // Live rejection execution
   async function handleReject(id: string) {
     setLoadingReqId(id);
     try {
       const res = await rejectRequest(id);
       if (res.success) {
-        setPendingRequests(prev => prev.filter(req => req.id !== id));
+        setPendingRequests((prev) => prev.filter((req) => req.id !== id));
         setViewingPayload(null);
-        notify(res.message || "Request has been rejected.", "success");
+        notify(res.message || "Request rejected.", "success");
       } else {
         notify(res.error || "Failed to reject request", "error");
       }
@@ -203,13 +154,10 @@ export default function AdminDashboardClient({
     }
   }
 
-  // Calculate waiting candidates count for workflow badge
-  const waitingApplicantsCount = applications.filter(a => a.status === "WAITING").length;
-
   return (
-    <div className="space-y-6 pb-20 selection:bg-blue-500 selection:text-white">
+    <div className="w-full space-y-6 pb-12 selection:bg-purple-500 selection:text-white">
       
-      {/* GLOBAL TOAST NOTIFICATION */}
+      {/* Toast Notification Container */}
       <AnimatePresence>
         {toast && (
           <motion.div 
@@ -235,19 +183,15 @@ export default function AdminDashboardClient({
         )}
       </AnimatePresence>
 
-      {/* ======================================================== */}
-      {/* SOFT CLAYMORPHISM MASTER NAVIGATION BAR                  */}
-      {/* ======================================================== */}
-      <div className="clay-card p-2 sm:p-2.5 flex items-center justify-between gap-2 border border-white/80 shadow-md">
-        
-        {/* Scrollable Tab Container */}
+      {/* Sub-Tab Secondary Navigation Bar */}
+      <div className="w-full clay-card p-2 sm:p-2.5 flex items-center justify-between gap-2 border border-white/80 shadow-md">
         <div className="overflow-x-auto no-scrollbar scroll-smooth flex items-center gap-1.5 sm:gap-2 flex-nowrap w-full">
           
-          {/* TAB 1: COMMAND CENTER */}
+          {/* SUB-TAB 1: COMMAND OVERVIEW */}
           <button 
-            onClick={() => setActiveTab("OVERVIEW")} 
-            className={`shrink-0 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "OVERVIEW" 
+            onClick={() => setSubTab("OVERVIEW")} 
+            className={`shrink-0 px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
+              subTab === "OVERVIEW" 
                 ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-500/25 scale-[1.02]" 
                 : "text-slate-600 hover:text-purple-600 hover:bg-white/60"
             }`}
@@ -256,31 +200,11 @@ export default function AdminDashboardClient({
             <span className="whitespace-nowrap">Command Center</span>
           </button>
 
-          {/* TAB 2: PRESENTER WORKFLOW */}
+          {/* SUB-TAB 2: TEAM REGISTRY */}
           <button 
-            onClick={() => setActiveTab("WORKFLOW")} 
-            className={`shrink-0 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "WORKFLOW" 
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 scale-[1.02]" 
-                : "text-slate-600 hover:text-blue-600 hover:bg-white/60"
-            }`}
-          >
-            <Video className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Workflow</span>
-            {waitingApplicantsCount > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                activeTab === "WORKFLOW" ? "bg-white text-blue-700 shadow-sm" : "bg-blue-100 text-blue-800"
-              }`}>
-                {waitingApplicantsCount}
-              </span>
-            )}
-          </button>
-
-          {/* TAB 3: TEAM MANAGEMENT (With live pending approval badge) */}
-          <button 
-            onClick={() => setActiveTab("TEAM")} 
-            className={`shrink-0 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "TEAM" 
+            onClick={() => setSubTab("TEAM")} 
+            className={`shrink-0 px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
+              subTab === "TEAM" 
                 ? "bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-md shadow-cyan-500/25 scale-[1.02]" 
                 : "text-slate-600 hover:text-blue-600 hover:bg-white/60"
             }`}
@@ -289,62 +213,18 @@ export default function AdminDashboardClient({
             <span className="whitespace-nowrap">Team Access</span>
             {pendingTeamCount > 0 && (
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-black animate-pulse ${
-                activeTab === "TEAM" ? "bg-amber-400 text-slate-900 shadow-sm" : "bg-amber-100 text-amber-800 border border-amber-300"
+                subTab === "TEAM" ? "bg-amber-400 text-slate-900 shadow-sm" : "bg-amber-100 text-amber-800 border border-amber-300"
               }`}>
                 {pendingTeamCount} pending
               </span>
             )}
           </button>
 
-          {/* TAB 4: COMMUNICATION */}
+          {/* SUB-TAB 3: GOVERNANCE INBOX */}
           <button 
-            onClick={() => setActiveTab("COMMUNICATION")} 
-            className={`shrink-0 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "COMMUNICATION" 
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 scale-[1.02]" 
-                : "text-slate-600 hover:text-blue-600 hover:bg-white/60"
-            }`}
-          >
-            <Send className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Broadcast</span>
-          </button>
-
-          {/* TAB 5: SYSTEM SETTINGS */}
-          <button 
-            onClick={() => setActiveTab("SETTINGS")} 
-            className={`shrink-0 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "SETTINGS" 
-                ? "bg-gradient-to-r from-slate-800 to-slate-900 text-white shadow-md shadow-slate-800/30 scale-[1.02]" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Form & Vault</span>
-          </button>
-
-          {/* TAB 6: ATTENDANCE PORTAL QUICK LAUNCHER */}
-          <button 
-            onClick={() => setActiveTab("ATTENDANCE")} 
-            className={`shrink-0 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "ATTENDANCE" 
-                ? "bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-md shadow-purple-500/25 scale-[1.02]" 
-                : "text-slate-600 hover:text-purple-600 hover:bg-white/60"
-            }`}
-          >
-            <ScanLine className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Attendance</span>
-            {isLiveSessionActive && (
-              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500 text-white animate-pulse">
-                <span className="w-1.5 h-1.5 rounded-full bg-white"></span> LIVE
-              </span>
-            )}
-          </button>
-
-          {/* TAB 7: INBOX & REVIEW REQUESTS */}
-          <button 
-            onClick={() => setActiveTab("INBOX")} 
-            className={`shrink-0 ml-auto px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              activeTab === "INBOX" 
+            onClick={() => setSubTab("INBOX")} 
+            className={`shrink-0 ml-auto px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
+              subTab === "INBOX" 
                 ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-md shadow-amber-500/25 scale-[1.02]" 
                 : "text-slate-600 hover:text-amber-600 hover:bg-white/60"
             }`}
@@ -353,7 +233,7 @@ export default function AdminDashboardClient({
             <span className="whitespace-nowrap hidden sm:inline">Review Inbox</span>
             {pendingRequests.length > 0 && (
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                activeTab === "INBOX" ? "bg-white text-amber-700 shadow-sm" : "bg-red-500 text-white animate-bounce"
+                subTab === "INBOX" ? "bg-white text-amber-700 shadow-sm" : "bg-red-500 text-white animate-bounce"
               }`}>
                 {pendingRequests.length}
               </span>
@@ -362,62 +242,36 @@ export default function AdminDashboardClient({
 
           {/* QUICK SYNC DATA BUTTON */}
           <button
-            onClick={syncAllData}
+            onClick={loadDashboardData}
             disabled={isSyncing}
-            title="Sync all backend states without reload"
-            className="shrink-0 p-2 sm:px-3 sm:py-2 text-xs font-bold text-slate-600 hover:text-blue-600 hover:bg-white/70 rounded-2xl transition-all flex items-center gap-1.5"
+            title="Sync all governance states without reload"
+            className="shrink-0 p-2 sm:px-3 sm:py-2 text-xs font-bold text-slate-600 hover:text-purple-600 hover:bg-white/70 rounded-2xl transition-all flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-blue-600" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-purple-600" : ""}`} />
             <span className="hidden md:inline text-[11px] font-extrabold">Sync</span>
           </button>
         </div>
       </div>
 
-      {/* ======================================================== */}
-      {/* TAB CONTENT PANELS WITH SMOOTH MOUNT TRANSITIONS        */}
-      {/* ======================================================== */}
+      {/* Conditionally Rendered Sub-Modules */}
       <div className="w-full">
-        {activeTab === "OVERVIEW" && (
+        {subTab === "OVERVIEW" && (
           <OverviewTab 
-            navigateTo={(tabName) => setActiveTab(tabName as any)}
             slot={slot}
-            applications={applications}
+            onNavigateToTab={(tab: any) => setSubTab(tab)}
             pendingRequestsCount={pendingRequests.length}
             pendingTeamCount={pendingTeamCount}
             isLiveSessionActive={isLiveSessionActive}
           />
         )}
 
-        {activeTab === "ATTENDANCE" && (
-          <AttendancePortal onClose={() => setActiveTab("OVERVIEW")} />
-        )}
-
-        {activeTab === "WORKFLOW" && (
-          <WorkflowTab 
-            initialSlot={slot} 
-            initialApplications={applications} 
-            onNavigateToComm={() => setActiveTab("COMMUNICATION")}
-            onRefreshApplications={(newApps: any[]) => setApplications(newApps)}
-            onRefreshSlot={(newSlot: any) => setSlot(newSlot)}
-          />
-        )}
-
-        {activeTab === "TEAM" && (
+        {subTab === "TEAM" && (
           <TeamTab 
             onUpdatePendingCount={(count: number) => setPendingTeamCount(count)}
           />
         )}
 
-        {activeTab === "COMMUNICATION" && (
-          <CommunicationTab slot={slot} />
-        )}
-
-        {activeTab === "SETTINGS" && (
-          <SettingsTab />
-        )}
-
-        {/* INBOX SUB-PANEL */}
-        {activeTab === "INBOX" && (
+        {subTab === "INBOX" && (
           <div className="clay-card p-5 sm:p-8 space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-blue-200/50 gap-3">
               <div>
@@ -443,21 +297,21 @@ export default function AdminDashboardClient({
 
             <div className="space-y-4">
               {pendingRequests.length > 0 ? (
-                pendingRequests.map(req => (
+                pendingRequests.map((req) => (
                   <div key={req.id} className="clay-card p-4 sm:p-5 flex flex-col md:flex-row gap-4 justify-between items-start md:items-center border border-white hover:border-blue-200 transition-all">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-black uppercase rounded-lg">
-                          {req.actionType.replace(/_/g, " ")}
+                          {req.actionType?.replace(/_/g, " ")}
                         </span>
                         <span className="text-[11px] font-bold text-slate-400">
                           {new Date(req.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                         </span>
                       </div>
                       <h4 className="font-extrabold text-[#0F2547] text-sm sm:text-base">
-                        Requested by: <span className="text-blue-600">{req.executive.name}</span>
+                        Requested by: <span className="text-blue-600">{req.executive?.name || "Executive"}</span>
                       </h4>
-                      <p className="text-xs text-slate-500 font-medium">{req.executive.email}</p>
+                      <p className="text-xs text-slate-500 font-medium">{req.executive?.email}</p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
@@ -500,9 +354,7 @@ export default function AdminDashboardClient({
         )}
       </div>
 
-      {/* ======================================================== */}
-      {/* SMART PAYLOAD PREVIEW MODAL (DIFF VIEWER)               */}
-      {/* ======================================================== */}
+      {/* SMART PAYLOAD PREVIEW MODAL (DIFF VIEWER) */}
       {viewingPayload && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-3 sm:p-4 animate-in fade-in">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] sm:max-h-[85vh] flex flex-col overflow-hidden clay-card border border-white">
@@ -512,7 +364,7 @@ export default function AdminDashboardClient({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-1 bg-blue-100 text-blue-800 text-[10px] font-black uppercase rounded-lg">
-                    {viewingPayload.actionType.replace(/_/g, " ")}
+                    {viewingPayload.actionType?.replace(/_/g, " ")}
                   </span>
                   <h3 className="text-base sm:text-lg font-black text-[#0F2547]">Changes Diff Viewer</h3>
                 </div>
@@ -527,9 +379,9 @@ export default function AdminDashboardClient({
                       <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest ${isMasterPayload ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-600 border border-slate-200'}`}>
                         Target: {isMasterPayload ? '⭐ MASTER FORM' : '📄 EVENT FORM'}
                       </span>
-                      <span>Requested by: <strong className="text-slate-800">{viewingPayload.executive.name}</strong></span>
+                      <span>Requested by: <strong className="text-slate-800">{viewingPayload.executive?.name || "Executive"}</strong></span>
                     </p>
-                  )
+                  );
                 })()}
               </div>
               <button 
@@ -543,7 +395,7 @@ export default function AdminDashboardClient({
             {/* Modal Body */}
             <div className="p-4 sm:p-6 overflow-y-auto flex-1 bg-slate-50/50 space-y-4">
               {(() => {
-                let data = null;
+                let data: any = null;
                 try { data = JSON.parse(viewingPayload.payload); } 
                 catch (e) { return <div className="text-red-500 font-bold text-sm">Failed to parse payload data.</div>; }
 
@@ -551,11 +403,11 @@ export default function AdminDashboardClient({
                   const liveFields = formFields || [];
                   const proposedFields = data.fields || [];
 
-                  const liveMap = new Map(liveFields.map(f => [f.fieldName, f]));
+                  const liveMap = new Map(liveFields.map((f: any) => [f.fieldName, f]));
                   const proposedMap = new Map(proposedFields.map((f: any) => [f.fieldName, f]));
 
                   // Find Deleted Fields
-                  const deletedFields = liveFields.filter(f => !proposedMap.has(f.fieldName));
+                  const deletedFields = liveFields.filter((f: any) => !proposedMap.has(f.fieldName));
 
                   // Find New & Modified Fields
                   const comparedFields = proposedFields.map((prop: any) => {
@@ -597,7 +449,7 @@ export default function AdminDashboardClient({
                               {field.diffStatus === "NEW" && <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 uppercase">New Field</span>}
                               {field.diffStatus === "MODIFIED" && <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-800 uppercase">Modified</span>}
                             </div>
-                            
+
                             <div className="flex flex-wrap items-center gap-2 mt-2">
                               <span className="text-[10px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded-md border border-slate-200">Type: {field.fieldType}</span>
                               {field.isRequired && <span className="text-[10px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-md border border-red-200">Required</span>}
@@ -672,3 +524,4 @@ export default function AdminDashboardClient({
     </div>
   );
 }
+

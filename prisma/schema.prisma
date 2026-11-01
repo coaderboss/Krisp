@@ -299,6 +299,9 @@ model AttendanceSession {
   
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
+
+  // 🟢 OPTIMIZATION 4: Fast polling for active session discovery
+  @@index([isActive])
 }
 
 model AttendanceRecord {

@@ -326,9 +326,9 @@ export default function WorkflowTab({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="clay-badge-blue px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase">Active Batch Pipeline</span>
               <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
-                slot.isPublished ? "bg-emerald-100 text-emerald-800 border-emerald-300" : "bg-amber-100 text-amber-800 border-amber-300"
+                slot?.isPublished ? "bg-emerald-100 text-emerald-800 border-emerald-300" : "bg-amber-100 text-amber-800 border-amber-300"
               }`}>
-                {slot.isPublished ? "🟢 Live on Program Home" : "🟡 Hidden from Platform"}
+                {slot?.isPublished ? "🟢 Live on Program Home" : "🟡 Hidden from Platform"}
               </span>
             </div>
             <h2 className="text-lg sm:text-2xl font-black text-[#0F2547]">Weekly Broadcast Configuration</h2>
@@ -337,13 +337,13 @@ export default function WorkflowTab({
           <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
             <button 
               onClick={handleTogglePublish} 
-              disabled={loading === "publish"} 
+              disabled={loading === "publish" || !slot} 
               className={`clay-btn flex-1 sm:flex-none px-4 py-2.5 text-xs font-extrabold flex items-center justify-center gap-1.5 ${
-                slot.isPublished ? "hover:bg-amber-50 text-amber-800" : "hover:bg-emerald-50 text-emerald-800"
+                slot?.isPublished ? "hover:bg-amber-50 text-amber-800" : "hover:bg-emerald-50 text-emerald-800"
               }`}
             >
-              {slot.isPublished ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span>{slot.isPublished ? "Revoke Visibility" : "Publish to Home"}</span>
+              {slot?.isPublished ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{slot?.isPublished ? "Revoke Visibility" : "Publish to Home"}</span>
             </button>
 
             <button 

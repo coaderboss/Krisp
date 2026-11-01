@@ -363,7 +363,7 @@ export default function SettingsTab() {
       {/* 🛠️ PREMIUM SPA EDITOR (NOTION/WEBFLOW STYLE)            */}
       {/* ========================================================= */}
       {settingsSubTab === "BUILDER" && activeForm && (
-        <div className="bg-slate-50 border border-slate-200 rounded-[32px] overflow-hidden flex flex-col h-[850px] shadow-xl">
+        <div className="w-full bg-slate-50 border border-slate-200 rounded-[32px] overflow-hidden flex flex-col min-h-[85vh] h-[calc(100vh-200px)] shadow-xl">
           {/* EDITOR TOPBAR */}
           <div className="bg-white px-6 py-4 border-b border-slate-200 flex justify-between items-center z-10 shrink-0">
             <div className="flex items-center gap-4">
@@ -592,8 +592,7 @@ export default function SettingsTab() {
               )}
 
               {builderView === "FIELDS" && (
-                // Changed from max-w-3xl to max-w-4xl to ensure form canvas spans beautifully
-                <div className="max-w-4xl w-full mx-auto space-y-6 pb-20 px-4 sm:px-6 lg:px-12">
+                <div className="max-w-7xl w-full mx-auto space-y-6 pb-20 px-4 sm:px-6 lg:px-12">
                   <div className="text-center mb-10 mt-4">
                     <h3 className="text-3xl font-extrabold text-[#0F2547]">{activeForm.title}</h3>
                     <p className="text-sm text-slate-500 mt-2">{activeForm.description || "Add a description in Settings"}</p>
@@ -636,7 +635,7 @@ export default function SettingsTab() {
               )}
 
               {builderView === "DECLARATION" && (
-                <div className="max-w-2xl mx-auto bg-white p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+                <div className="max-w-4xl w-full mx-auto bg-white p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
                   <label className="flex items-center gap-3 cursor-pointer bg-slate-50 p-4 rounded-xl border border-slate-200">
                     <input type="checkbox" checked={activeForm.hasDeclaration} onChange={(e) => updateActiveForm({hasDeclaration: e.target.checked})} className="w-5 h-5 text-amber-600 rounded border-slate-300" />
                     <span className="text-sm font-extrabold text-slate-800">Enable Official Declaration Checkpoint</span>
@@ -651,7 +650,7 @@ export default function SettingsTab() {
               )}
 
               {builderView === "PREVIEW" && (
-                <div className="max-w-3xl mx-auto space-y-8 pb-20 animate-in fade-in zoom-in-95 mt-8">
+                <div className="max-w-5xl w-full mx-auto space-y-8 pb-20 animate-in fade-in zoom-in-95 mt-8">
                   <div className="bg-slate-800 text-white text-center py-2 px-4 rounded-full text-[10px] font-black tracking-widest shadow-lg mx-auto w-max mb-6">
                      STUDENT PORTAL PREVIEW
                   </div>

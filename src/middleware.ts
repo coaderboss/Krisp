@@ -75,7 +75,7 @@ export async function middleware(request: NextRequest) {
     if (!isAuthenticated) return NextResponse.redirect(new URL('/login', request.url)); // Must login first
     if (isProfileComplete) {
       // Already complete? Send them to their respective dashboard
-      if (role === "CLUB_ADMIN") return NextResponse.redirect(new URL('/admin', request.url));
+      if (role === "CLUB_ADMIN") return NextResponse.redirect(new URL('/admin/dashboard', request.url));
       if (role === "EXECUTIVE") return NextResponse.redirect(new URL('/executive/dashboard', request.url));
       return NextResponse.redirect(new URL('/dashboard', request.url));
     }
@@ -86,7 +86,7 @@ export async function middleware(request: NextRequest) {
   if (isLoginPage && isAuthenticated) {
     if (!isProfileComplete) return NextResponse.redirect(new URL('/onboarding', request.url)); // Force finish onboarding
     // Already complete? Send to dashboard
-    if (role === "CLUB_ADMIN") return NextResponse.redirect(new URL('/admin', request.url));
+    if (role === "CLUB_ADMIN") return NextResponse.redirect(new URL('/admin/dashboard', request.url));
     if (role === "EXECUTIVE") return NextResponse.redirect(new URL('/executive/dashboard', request.url));
     return NextResponse.redirect(new URL('/dashboard', request.url));
   }
@@ -150,7 +150,14 @@ export async function middleware(request: NextRequest) {
   }
 
   // --- 6. ENTERPRISE SECURITY HEADERS ---
-  const response = NextResponse.next();
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-pathname', path);
+
+  const response = NextResponse.next({
+    request: {
+      headers: requestHeaders,
+    },
+  });
   response.headers.set('X-DNS-Prefetch-Control', 'on');
   response.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   response.headers.set('X-XSS-Protection', '1; mode=block');
