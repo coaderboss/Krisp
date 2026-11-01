@@ -126,9 +126,12 @@ export async function toggleStudentSelection(applicationId: string, slotId: stri
       if (!slot) throw new Error("Active weekly slot could not be found.");
 
       if (app.weeklySlotId === slotId) {
+        // 🟢 FIX: If they were already marked COMPLETED/REJECTED, do not reset them to WAITING when revoking from UI.
+        const newStatus = (app.status === "COMPLETED" || app.status === "REJECTED") ? app.status : "WAITING";
+        
         await tx.application.update({
           where: { id: applicationId },
-          data: { weeklySlotId: null, status: "WAITING" },
+          data: { weeklySlotId: null, status: newStatus },
         });
         return { success: true, message: "Slot allocation revoked." };
       } else {
@@ -157,14 +160,20 @@ export async function toggleStudentSelection(applicationId: string, slotId: stri
   }
 }
 
-// 4. Update Status
+// 4. Update Status (🟢 FIX: Automatic slot ejection on Graduation)
 export async function updateApplicationStatus(applicationId: string, status: AppStatus) {
   await requireAdmin();
 
   try {
+    // If the student has finished the pipeline (or rejected), clear their active slot automatically
+    const isFinished = status === "COMPLETED" || status === "REJECTED";
+    
     await prisma.application.update({
       where: { id: applicationId },
-      data: { status },
+      data: { 
+        status,
+        weeklySlotId: isFinished ? null : undefined // Disconnect slot ONLY if finished
+      },
     });
     revalidatePath("/admin");
     revalidatePath("/");
