@@ -36,7 +36,7 @@ export default async function AdminLayout({
 
   if (!dbUser || dbUser.isBlacklisted || dbUser.role !== "CLUB_ADMIN") {
     return (
-      <div className="min-h-screen bg-[#F0F4F8] p-4 flex items-center justify-center">
+      <div className="min-h-screen p-4 flex items-center justify-center">
         <div className="max-w-md w-full clay-card p-8 text-center space-y-4">
           <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-100 flex items-center justify-center text-amber-600 font-extrabold text-2xl shadow-inner">
             🔒
@@ -74,10 +74,10 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen bg-[#F0F4F8] p-3 sm:p-6 text-slate-800">
-      <div className="space-y-6 w-full">
+    <div className="min-h-screen text-slate-800 selection:bg-blue-200">
+      <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
         {/* Admin Top Header Banner with Soft Clay Design */}
-        <header className="clay-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-white/80 shadow-md">
+        <header className="clay-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-2 border-white/95 shadow-md rounded-[32px]">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl clay-navy flex items-center justify-center shrink-0 shadow-lg">
               <ShieldCheck className="w-6 h-6 sm:w-7 sm:h-7 text-amber-400" />

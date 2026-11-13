@@ -168,15 +168,24 @@ export async function updateExecutiveApproval(userId: string, isApproved: boolea
         data: { isApproved: true }
       });
 
+      const executiveLoginUrl = `${process.env.NEXT_PUBLIC_APP_URL || "https://cyberkrisp.vercel.app"}/executive/login`;
+
       await transporter.sendMail({
-        from: `"Club Admin" <${process.env.GMAIL_EMAIL}>`,
+        from: `"CyberKrisp Administration" <${process.env.GMAIL_EMAIL}>`,
         to: user.email,
-        subject: "✅ Executive Access Approved",
+        subject: "✅ Core Team Executive Access Approved - CyberKrisp Security Club",
         html: `
-          <div style="font-family: Arial; padding: 20px;">
-            <h2>Welcome to the Core Team, ${user.name}!</h2>
-            <p>Your request for Executive privileges has been approved by the Supreme Admin.</p>
-            <p>You can now log in using your exact Name, Email, and Password.</p>
+          <div style="font-family: Arial, sans-serif; padding: 24px; max-width: 550px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+            <div style="text-align: center; margin-bottom: 20px;">
+              <h2 style="color: #0F2547; margin: 0;">Welcome to the Core Team, ${user.name}!</h2>
+              <span style="display: inline-block; background: #dbeafe; color: #1d4ed8; font-size: 11px; font-weight: bold; padding: 4px 12px; border-radius: 9999px; margin-top: 8px; text-transform: uppercase;">Executive Clearance Granted</span>
+            </div>
+            <p style="color: #334155; font-size: 14px; line-height: 1.6;">Your application for Executive privileges in the CyberKrisp Security Club has been officially approved by the Supreme Admin.</p>
+            <p style="color: #334155; font-size: 14px; line-height: 1.6;">You can now log in via the official Executive Portal using your registered exact Name, Email, and Password (protected with 2-Factor Authentication OTP).</p>
+            <div style="text-align: center; margin: 28px 0;">
+              <a href="${executiveLoginUrl}" style="background-color: #2563eb; color: #ffffff; padding: 12px 28px; font-size: 14px; font-weight: bold; text-decoration: none; border-radius: 8px; display: inline-block; box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2);">Proceed to Executive Login</a>
+            </div>
+            <p style="color: #64748b; font-size: 12px; text-align: center;">Direct Link: <a href="${executiveLoginUrl}" style="color: #2563eb;">${executiveLoginUrl}</a></p>
           </div>
         `,
       });

@@ -43,8 +43,8 @@ export async function registerExecutive(formData: FormData) {
     }
   });
 
-  // Generate Verification Token
-  const token = Math.floor(100000 + Math.random() * 900000).toString();
+  // Generate Verification Token (Cryptographically Secure RNG)
+  const token = randomInt(100000, 999999).toString();
   await prisma.verificationToken.create({
     data: {
       email,

@@ -8,7 +8,7 @@ import { ShieldCheck, Building2, GraduationCap, Hash, ArrowRight, Loader2, LogOu
 export default function OnboardingPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "error" | "success" } | null>(null);
-  const { update } = useSession(); // 🟢 TO UPDATE SESSION ON THE FLY
+  const { data: session, update } = useSession(); // 🟢 TO UPDATE SESSION ON THE FLY
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -20,7 +20,7 @@ export default function OnboardingPage() {
 
     if (res?.error === "GHOST_SESSION") {
       setMessage({ text: "Session expired or invalid. Logging you out...", type: "error" });
-      setTimeout(() => signOut({ callbackUrl: "/login" }), 1500);
+      setTimeout(() => signOut({ callbackUrl: session?.user?.role === "EXECUTIVE" ? "/executive/login" : "/login" }), 1500);
       return;
     }
 
@@ -33,9 +33,15 @@ export default function OnboardingPage() {
       // 🟢 FLAWLESS FIX: Update NextAuth Session Cookie without logging out
       await update({ isProfileComplete: true }); 
 
-      // Send to Dashboard smoothly
+      // Send to Role-Specific Dashboard smoothly
+      const targetDashboard = session?.user?.role === "EXECUTIVE"
+        ? "/executive/dashboard"
+        : session?.user?.role === "CLUB_ADMIN"
+          ? "/admin/dashboard"
+          : "/dashboard";
+
       setTimeout(() => {
-        window.location.href = "/dashboard";
+        window.location.href = targetDashboard;
       }, 1500);
     }
   }
@@ -47,7 +53,7 @@ export default function OnboardingPage() {
       <div className="w-full max-w-md flex justify-end mb-4">
         {/* GHOST COOKIE ESCAPE HATCH */}
         <button 
-          onClick={() => signOut({ callbackUrl: "/login" })} 
+          onClick={() => signOut({ callbackUrl: session?.user?.role === "EXECUTIVE" ? "/executive/login" : "/login" })} 
           className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-bold text-red-600 bg-white border border-red-100 rounded-xl hover:bg-red-50 transition-colors shadow-sm"
         >
           <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> Start Fresh

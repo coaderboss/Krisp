@@ -1,12 +1,14 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { registerStudent, loginStudent, sendPasswordResetLink } from "@/actions/auth"; 
-import { Sparkles, ShieldCheck, User, Mail, Lock, ArrowRight, MailCheck, Loader2, KeyRound } from "lucide-react";
+import { Sparkles, ShieldCheck, User, Mail, Lock, ArrowRight, MailCheck, Loader2, KeyRound, Shield } from "lucide-react";
 
 export default function LoginPage() {
   const [isLogin, setIsLogin] = useState(true);
   const [showForgotPass, setShowForgotPass] = useState(false);
   const [message, setMessage] = useState<{text: string, type: "error" | "success"} | null>(null);
+  const [redirectPortal, setRedirectPortal] = useState<{ url: string; label: string } | null>(null);
   const [loading, setLoading] = useState(false);
   
   const [isFlipping, setIsFlipping] = useState(false);
@@ -29,6 +31,7 @@ export default function LoginPage() {
   function toggleMode() {
     setIsFlipping(true);
     setMessage(null);
+    setRedirectPortal(null);
     setPassword("");
     setTimeout(() => {
       setIsLogin(!isLogin);
@@ -39,6 +42,7 @@ export default function LoginPage() {
 
   function toggleForgotPass() {
     setMessage(null);
+    setRedirectPortal(null);
     setShowForgotPass(!showForgotPass);
   }
 
@@ -46,6 +50,7 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     setMessage(null);
+    setRedirectPortal(null);
     
     const formData = new FormData(e.currentTarget);
 
@@ -63,6 +68,11 @@ export default function LoginPage() {
       const res = await loginStudent(formData);
       if (res?.error) {
         setMessage({ text: res.error, type: "error" });
+        if (res.role === "EXECUTIVE") {
+          setRedirectPortal({ url: "/executive/login", label: "Open Executive Login Portal" });
+        } else if (res.role === "CLUB_ADMIN") {
+          setRedirectPortal({ url: "/admin/login", label: "Open Supreme Admin Console" });
+        }
       } else {
         // 🟢 FIX: Trigger hard navigation to let middleware handle onboarding routing
         window.location.href = "/dashboard";
@@ -144,7 +154,17 @@ export default function LoginPage() {
 
         {message && (
           <div className={`mb-6 p-3.5 rounded-xl text-xs font-bold text-center border transition-all ${message.type === "success" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-red-50 text-red-800 border-red-200"}`}>
-            {message.text}
+            <p className="leading-relaxed">{message.text}</p>
+            {redirectPortal && (
+              <div className="mt-3 pt-2.5 border-t border-red-200/60">
+                <Link
+                  href={redirectPortal.url}
+                  className="clay-btn-primary inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-wider w-full shadow-sm"
+                >
+                  {redirectPortal.label} <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            )}
           </div>
         )}
 

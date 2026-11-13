@@ -27,14 +27,48 @@ export async function getStudentDashboardData() {
     // 3. Fetch User's Other Event Responses
     const otherResponses = await prisma.formResponse.findMany({
       where: { userId: session.user.id },
-      include: { form: { select: { title: true } } }
+      include: { form: { select: { title: true } } },
+      orderBy: { submittedAt: 'desc' }
+    });
+
+    // 4. Fetch User's Verified Attendance Records (Persisted across refreshes)
+    const attendanceRecords = await prisma.attendanceRecord.findMany({
+      where: { userId: session.user.id },
+      include: {
+        session: {
+          select: {
+            id: true,
+            title: true,
+            date: true,
+            mode: true,
+            type: true,
+            event: {
+              select: {
+                title: true,
+                eventType: true
+              }
+            }
+          }
+        }
+      },
+      orderBy: { markedAt: 'desc' }
     });
 
     return { 
       success: true, 
       activeForms,
       mainApp,
-      otherResponses
+      otherResponses,
+      attendanceRecords: attendanceRecords.map(r => ({
+        id: r.id,
+        sessionId: r.sessionId,
+        eventName: r.session?.event?.title || r.session?.title || "Club Attendance Session",
+        date: r.markedAt.toISOString(),
+        mode: r.session?.mode || "CODE",
+        type: r.session?.type || "MANUAL",
+        eventType: r.session?.event?.eventType || "CLUB SESSION",
+        sessionDate: r.session?.date ? r.session.date.toISOString() : r.markedAt.toISOString()
+      }))
     };
   } catch (error) {
     console.error("Dashboard Fetch Error:", error);

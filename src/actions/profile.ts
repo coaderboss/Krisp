@@ -28,7 +28,7 @@ export async function completeOnboarding(formData: FormData) {
     }
 
     if (existingUser.isProfileComplete) {
-      return { error: "Profile is already complete." };
+      return { success: true, message: "Profile already verified and complete." };
     }
 
     await prisma.user.update({

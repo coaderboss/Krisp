@@ -43,7 +43,7 @@ export default function AdminNav() {
   ];
 
   return (
-    <div className="w-full clay-card p-2 sm:p-2.5 border border-white/80 shadow-md">
+    <div className="w-full clay-card p-2 sm:p-2.5 rounded-[28px] border-2 border-white/95 shadow-md">
       <nav className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full" aria-label="Admin Sections">
         {navItems.map((item) => {
           const Icon = item.icon;

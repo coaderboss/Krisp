@@ -32,8 +32,8 @@ export default function Navbar() {
   };
 
   return (
-    <header className="sticky top-2 sm:top-3 z-50 px-2 sm:px-6 w-full">
-      <div className="max-w-7xl mx-auto clay-card px-2.5 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 shadow-lg w-full min-w-0">
+    <header className="sticky top-2 sm:top-3 z-50 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8">
+      <div className="clay-card px-3 sm:px-5 py-2 sm:py-2.5 flex items-center justify-between gap-2 shadow-lg w-full min-w-0">
         
         {/* Brand Identity with Official Club Logo */}
         <Link href="/" className="flex items-center gap-2 sm:gap-3 group min-w-0 shrink">

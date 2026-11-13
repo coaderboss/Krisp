@@ -63,7 +63,7 @@ import AttendancePortal from "@/components/admin/AttendancePortal";
 import { motion, AnimatePresence } from "framer-motion";
 
 export default function ExecutiveDashboard() {
-  const [activeTab, setActiveTab] = useState<"WORKFLOW" | "COMMUNICATION" | "SETTINGS">("WORKFLOW");
+  const [activeTab, setActiveTab] = useState<"OVERVIEW" | "WORKFLOW" | "COMMUNICATION" | "SETTINGS">("OVERVIEW");
   const [commSubTab, setCommSubTab] = useState<"SCREENING" | "MASS" | "DIRECT">("SCREENING");
   
   const [loading, setLoading] = useState<string>("init");
@@ -235,6 +235,13 @@ Executive Editorial Board • CyberKrisp`);
   useEffect(() => {
     loadDashboardData();
   }, []);
+
+  // 🟢 UX FIX: Automatically scroll to top whenever executive activeTab changes
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }
+  }, [activeTab]);
 
   // Calendar math
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -579,8 +586,8 @@ Executive Editorial Board • CyberKrisp`);
 
   if (loading === "init") {
     return (
-      <div className="min-h-screen bg-[#EAF2FC] flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 rounded-2xl bg-white/80 clay-card flex items-center justify-center text-blue-600 mb-4 animate-pulse">
+      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 rounded-3xl clay-card border-2 border-white/95 flex items-center justify-center text-blue-600 mb-4 animate-pulse shadow-lg">
           <Activity className="w-8 h-8" />
         </div>
         <h2 className="text-lg font-black text-[#0F2547] uppercase tracking-wider">Loading Operations Command</h2>
@@ -590,7 +597,7 @@ Executive Editorial Board • CyberKrisp`);
   }
 
   return (
-    <div className="w-full min-h-screen bg-[#EAF2FC] pb-28 text-[#0F2547] selection:bg-blue-500 selection:text-white">
+    <div className="w-full min-h-screen pb-28 text-[#0F2547] selection:bg-blue-200">
       
       {/* GLOBAL TOAST NOTIFICATION */}
       <AnimatePresence>
@@ -618,57 +625,162 @@ Executive Editorial Board • CyberKrisp`);
         )}
       </AnimatePresence>
 
-      {/* 🟢 FULL-SCREEN RESPONSIVE CONTAINER (No artificial squeeze, fluid across 1080p / 1440p / 4K) */}
-      <div className="w-full max-w-[1850px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 space-y-6">
+      {/* 🟢 FULL-SCREEN RESPONSIVE CONTAINER (Native edge-to-edge max-w-[1600px]) */}
+      <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
 
         {/* ======================================================== */}
-        {/* 1. EXPANSIVE COMMAND HEADER & HIGH-DENSITY METRICS ROW   */}
+        {/* 1. EXECUTIVE CONSOLE HEADER BANNER                       */}
         {/* ======================================================== */}
-        <section className="space-y-4">
-          
-          {/* Header Title Bar (Natural Page Canvas - Seamlessly integrated) */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-blue-200/50">
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5 mb-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest bg-blue-600 text-white shadow-sm shadow-blue-500/20">
-                  <Shield className="w-3 h-3 text-cyan-200" /> Executive Clearance Active
+        <header className="clay-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-2 border-white/95 shadow-md rounded-[32px]">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl clay-navy flex items-center justify-center shrink-0 shadow-lg">
+              <Shield className="w-6 h-6 sm:w-7 sm:h-7 text-cyan-300" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <span className="clay-badge-blue text-[9px] sm:text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider shrink-0">
+                  EXECUTIVE CONSOLE
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-white/70 text-slate-600 border border-white">
-                  <Signal className="w-3 h-3 text-emerald-500 animate-pulse" /> Live Telemetry
+                <span className="flex items-center gap-1 text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Live Telemetry
                 </span>
               </div>
-              
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-[#0F2547] tracking-tight">
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-black text-[#0F2547] tracking-tight">
                 Executive Operations Command
               </h1>
-              <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                Coordinate student presenter pipelines, manage club broadcast cycles, and handle cryptographic attendance clearance.
+              <p className="text-[11px] sm:text-xs text-slate-500 font-semibold truncate max-w-[240px] sm:max-w-md mt-0.5">
+                Presenter pipelines, broadcast roster &amp; attendance clearance
               </p>
-            </div>
-
-            {/* Quick Action Refresh & Status */}
-            <div className="flex items-center gap-2.5 self-start lg:self-center">
-              <button 
-                onClick={loadDashboardData}
-                disabled={loading !== ""}
-                title="Refresh datastream"
-                className="clay-btn px-4 py-2.5 text-xs font-black flex items-center gap-2 text-slate-700 hover:text-blue-600"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading !== "" ? "animate-spin text-blue-600" : ""}`} />
-                <span className="hidden sm:inline">Sync Data</span>
-              </button>
-              
-              <div className="px-3.5 py-2 rounded-2xl bg-white/60 border border-white text-right hidden sm:block">
-                <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">Session Date</span>
-                <span className="text-xs font-extrabold text-[#0F2547]">
-                  {today.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-                </span>
-              </div>
             </div>
           </div>
 
-          {/* 5-Column High-Density KPI Ribbon */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-4">
+          <div className="flex items-center gap-2.5 self-start md:self-center shrink-0">
+            <button 
+              onClick={loadDashboardData}
+              disabled={loading !== ""}
+              title="Refresh datastream"
+              className="clay-btn px-4 py-2.5 text-xs font-black flex items-center gap-2 text-slate-700 hover:text-blue-600 shadow-sm"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading !== "" ? "animate-spin text-blue-600" : ""}`} />
+              <span className="hidden sm:inline">Sync Data</span>
+            </button>
+            
+            <div className="px-3.5 py-2 rounded-2xl bg-white/70 border border-white shadow-sm text-right hidden sm:block">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">Session Date</span>
+              <span className="text-xs font-extrabold text-[#0F2547]">
+                {today.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+              </span>
+            </div>
+          </div>
+        </header>
+
+        {/* ======================================================== */}
+        {/* 2. TOP NAVIGATION BAR (Consolidated 4-Tab Hub)           */}
+        {/* ======================================================== */}
+        <div className="w-full clay-card p-2 sm:p-2.5 rounded-[28px] border-2 border-white/95 shadow-md">
+          <nav className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth w-full p-0.5" aria-label="Executive Tabs">
+            
+            {/* Tab 1: Overview & Ops */}
+            <button
+              onClick={() => setActiveTab("OVERVIEW")}
+              className={`flex-1 min-w-[140px] sm:min-w-[180px] px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl transition-all duration-200 flex items-center justify-center sm:justify-start gap-2.5 sm:gap-3 ${
+                activeTab === "OVERVIEW"
+                  ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg shadow-purple-500/25 scale-[1.01]"
+                  : "text-slate-600 hover:text-[#0F2547] hover:bg-white/80"
+              }`}
+            >
+              <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 ${activeTab === "OVERVIEW" ? "bg-white/20 text-white" : "clay-inset text-slate-500"}`}>
+                <Activity className="w-4 h-4" />
+              </div>
+              <div className="text-left min-w-0">
+                <span className="text-xs sm:text-sm font-black tracking-tight block truncate">Overview &amp; Ops</span>
+                <span className={`text-[10px] hidden sm:block truncate ${activeTab === "OVERVIEW" ? "text-purple-100" : "text-slate-400"}`}>
+                  KPIs • Calendar • Gateway
+                </span>
+              </div>
+            </button>
+
+            {/* Tab 2: Presenter Workflow */}
+            <button
+              onClick={() => setActiveTab("WORKFLOW")}
+              className={`flex-1 min-w-[140px] sm:min-w-[180px] px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl transition-all duration-200 flex items-center justify-center sm:justify-start gap-2.5 sm:gap-3 ${
+                activeTab === "WORKFLOW"
+                  ? "bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-lg shadow-blue-500/25 scale-[1.01]"
+                  : "text-slate-600 hover:text-[#0F2547] hover:bg-white/80"
+              }`}
+            >
+              <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 ${activeTab === "WORKFLOW" ? "bg-white/20 text-white" : "clay-inset text-slate-500"}`}>
+                <Video className="w-4 h-4" />
+              </div>
+              <div className="text-left min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs sm:text-sm font-black tracking-tight block truncate">Workflow</span>
+                  <span className={`px-1.5 py-0.2 rounded-md text-[9px] font-black ${activeTab === "WORKFLOW" ? "bg-white/25 text-white" : "bg-blue-100 text-blue-700"}`}>
+                    {applications.length}
+                  </span>
+                </div>
+                <span className={`text-[10px] hidden sm:block truncate ${activeTab === "WORKFLOW" ? "text-cyan-100" : "text-slate-400"}`}>
+                  Roster • Intake • Queue
+                </span>
+              </div>
+            </button>
+
+            {/* Tab 3: Communication Studio */}
+            <button
+              onClick={() => setActiveTab("COMMUNICATION")}
+              className={`flex-1 min-w-[140px] sm:min-w-[180px] px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl transition-all duration-200 flex items-center justify-center sm:justify-start gap-2.5 sm:gap-3 ${
+                activeTab === "COMMUNICATION"
+                  ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/25 scale-[1.01]"
+                  : "text-slate-600 hover:text-[#0F2547] hover:bg-white/80"
+              }`}
+            >
+              <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 ${activeTab === "COMMUNICATION" ? "bg-white/20 text-white" : "clay-inset text-slate-500"}`}>
+                <Send className="w-4 h-4" />
+              </div>
+              <div className="text-left min-w-0">
+                <span className="text-xs sm:text-sm font-black tracking-tight block truncate">Communication</span>
+                <span className={`text-[10px] hidden sm:block truncate ${activeTab === "COMMUNICATION" ? "text-emerald-100" : "text-slate-400"}`}>
+                  Invites • Mass • Direct
+                </span>
+              </div>
+            </button>
+
+            {/* Tab 4: Form Vault & Settings */}
+            <button
+              onClick={() => setActiveTab("SETTINGS")}
+              className={`flex-1 min-w-[140px] sm:min-w-[180px] px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl transition-all duration-200 flex items-center justify-center sm:justify-start gap-2.5 sm:gap-3 ${
+                activeTab === "SETTINGS"
+                  ? "bg-gradient-to-r from-slate-800 to-slate-900 text-white shadow-lg shadow-slate-900/30 scale-[1.01]"
+                  : "text-slate-600 hover:text-[#0F2547] hover:bg-white/80"
+              }`}
+            >
+              <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 ${activeTab === "SETTINGS" ? "bg-white/20 text-white" : "clay-inset text-slate-500"}`}>
+                <Settings className="w-4 h-4" />
+              </div>
+              <div className="text-left min-w-0">
+                <span className="text-xs sm:text-sm font-black tracking-tight block truncate">Form Vault</span>
+                <span className={`text-[10px] hidden sm:block truncate ${activeTab === "SETTINGS" ? "text-slate-300" : "text-slate-400"}`}>
+                  Builder • Submissions
+                </span>
+              </div>
+            </button>
+
+          </nav>
+        </div>
+
+        {/* ======================================================== */}
+        {/* 3. DYNAMIC TAB CONTENT AREA                              */}
+        {/* ======================================================== */}
+        <div className="pt-1 min-h-[500px]">
+
+          {/* ------------------------------------------------------ */}
+          {/* TAB 0: OVERVIEW & TELEMETRY                            */}
+          {/* ------------------------------------------------------ */}
+          {activeTab === "OVERVIEW" && (
+            <div className="space-y-6 animate-in fade-in duration-300">
+              
+              {/* 5-Column High-Density KPI Ribbon */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-4">
             
             {/* KPI 1: Active Intakes */}
             <div className="clay-card p-4 sm:p-5 flex items-center gap-3.5 group hover:-translate-y-0.5 transition-all">
@@ -742,7 +854,6 @@ Executive Editorial Board • CyberKrisp`);
             </div>
 
           </div>
-        </section>
 
         {/* ======================================================== */}
         {/* 2. DUAL OPERATIONAL DECK: CALENDAR MATRIX & ATTENDANCE   */}
@@ -1087,68 +1198,8 @@ Executive Editorial Board • CyberKrisp`);
 
         </div>
 
-        {/* ======================================================== */}
-        {/* 3. STICKY SEGMENTED CONTROL: PIPELINE NAVIGATION         */}
-        {/* ======================================================== */}
-        <div className="sticky top-4 z-40">
-          <div className="clay-card p-2 backdrop-blur-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
-            
-            <div className="flex items-center gap-2 px-3 py-1">
-              <SlidersHorizontal className="w-4 h-4 text-blue-600" />
-              <h2 className="text-sm font-black text-[#0F2547] uppercase tracking-wider">Operational Hub</h2>
             </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth p-1 bg-blue-100/40 rounded-2xl border border-white">
-              <button
-                onClick={() => setActiveTab("WORKFLOW")}
-                className={`shrink-0 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  activeTab === "WORKFLOW"
-                    ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
-                    : "text-slate-600 hover:text-[#0F2547] hover:bg-white/60"
-                }`}
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>Presenter Workflow</span>
-                <span className={`px-2 py-0.5 rounded-md text-[9px] font-bold ${
-                  activeTab === "WORKFLOW" ? "bg-white/20 text-white" : "bg-white text-slate-600"
-                }`}>
-                  {applications.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("COMMUNICATION")}
-                className={`shrink-0 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  activeTab === "COMMUNICATION"
-                    ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
-                    : "text-slate-600 hover:text-[#0F2547] hover:bg-white/60"
-                }`}
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Communication Studio</span>
-                <span className="w-2 h-2 rounded-full bg-cyan-400"></span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("SETTINGS")}
-                className={`shrink-0 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  activeTab === "SETTINGS"
-                    ? "bg-slate-900 text-white shadow-md shadow-slate-900/30"
-                    : "text-slate-600 hover:text-[#0F2547] hover:bg-white/60"
-                }`}
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>Form Vault & Settings</span>
-              </button>
-            </div>
-
-          </div>
-        </div>
-
-        {/* ======================================================== */}
-        {/* 4. DYNAMIC TAB CONTENT                                   */}
-        {/* ======================================================== */}
-        <div className="pt-2 min-h-[500px]">
+          )}
 
           {/* ------------------------------------------------------ */}
           {/* TAB 1: PRESENTER WORKFLOW                              */}
@@ -1251,7 +1302,7 @@ Executive Editorial Board • CyberKrisp`);
                     return trainee ? (
                       <div 
                         key={trainee.id}
-                        className="p-5 rounded-2xl bg-white border border-blue-200 shadow-sm flex flex-col justify-between gap-4 group hover:shadow-md transition-all"
+                        className="clay-card p-5 sm:p-6 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col justify-between gap-4 group hover:border-blue-300 transition-all"
                       >
                         <div>
                           <div className="flex items-start justify-between gap-3">
@@ -1290,7 +1341,7 @@ Executive Editorial Board • CyberKrisp`);
 
                         <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 pt-2 border-t border-slate-100">
                           <span>Status: Confirmed Speaker</span>
-                          <span className="text-emerald-600 flex items-center gap-1">
+                          <span className="text-emerald-600 flex items-center gap-1 font-bold">
                             <CheckCircle2 className="w-3.5 h-3.5" /> Recording Stage Ready
                           </span>
                         </div>
@@ -1298,9 +1349,9 @@ Executive Editorial Board • CyberKrisp`);
                     ) : (
                       <div 
                         key={index}
-                        className="p-6 rounded-2xl bg-blue-50/40 border-2 border-dashed border-blue-200 flex flex-col items-center justify-center text-center space-y-2.5 min-h-[170px]"
+                        className="clay-card p-6 rounded-3xl border-2 border-dashed border-blue-200/80 flex flex-col items-center justify-center text-center space-y-2.5 min-h-[170px]"
                       >
-                        <div className="w-10 h-10 rounded-2xl bg-white text-blue-400 flex items-center justify-center shadow-inner">
+                        <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-500 flex items-center justify-center shadow-inner">
                           <UserPlus className="w-5 h-5" />
                         </div>
                         <div>
@@ -1407,7 +1458,7 @@ Executive Editorial Board • CyberKrisp`);
                       <div key={groupName} className="space-y-3">
                         {groupField && (
                           <div className="flex items-center gap-2 pt-2">
-                            <span className="text-xs font-black uppercase tracking-widest text-[#0F2547] bg-white px-3 py-1 rounded-xl border border-blue-100 shadow-sm">
+                            <span className="text-xs font-black uppercase tracking-widest text-[#0F2547] clay-card px-3 py-1 rounded-xl border border-white shadow-sm">
                               📁 {groupName}
                             </span>
                             <span className="text-[10px] font-bold text-slate-400">({apps.length} records)</span>
@@ -1421,10 +1472,10 @@ Executive Editorial Board • CyberKrisp`);
                             return (
                               <div
                                 key={app.id}
-                                className={`p-4 sm:p-5 rounded-2xl border transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                                className={`clay-card p-4 sm:p-5 rounded-3xl border-2 transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
                                   isSelectedInSlot
-                                    ? "bg-blue-50/90 border-blue-300 shadow-md shadow-blue-500/10"
-                                    : "bg-white/90 border-blue-100 hover:border-blue-200 hover:shadow-md"
+                                    ? "border-blue-500 shadow-md shadow-blue-500/10 bg-blue-50/50"
+                                    : "border-white/95 hover:border-blue-200 hover:shadow-md"
                                 } ${app.status === "COMPLETED" ? "opacity-75" : ""}`}
                               >
                                 
@@ -1468,7 +1519,7 @@ Executive Editorial Board • CyberKrisp`);
 
                                   {/* Dynamic Attributes & Subject */}
                                   <div className="flex flex-wrap items-center gap-2 pl-0 sm:pl-8">
-                                    <div className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/60 text-[11px] font-semibold text-slate-700">
+                                    <div className="clay-inset px-2.5 py-1 rounded-xl text-[11px] font-semibold text-slate-700">
                                       <strong className="text-blue-600 font-extrabold uppercase mr-1">Subject:</strong>
                                       <span>{app.topicInterested}</span>
                                     </div>
@@ -1477,7 +1528,7 @@ Executive Editorial Board • CyberKrisp`);
                                       let highlights: Record<string, any> = {};
                                       try { if (app.highlightedData) highlights = JSON.parse(app.highlightedData); } catch (e) {}
                                       return Object.entries(highlights).slice(0, 3).map(([k, v]) => (
-                                        <div key={k} className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/60 text-[11px] font-semibold text-slate-700">
+                                        <div key={k} className="clay-inset px-2.5 py-1 rounded-xl text-[11px] font-semibold text-slate-700">
                                           <strong className="text-slate-500 font-extrabold uppercase mr-1">{k}:</strong>
                                           <span>{String(v)}</span>
                                         </div>
@@ -1579,11 +1630,11 @@ Executive Editorial Board • CyberKrisp`);
                 </div>
 
                 {/* Sub-Tab Switcher: Screening vs Mass vs Direct */}
-                <div className="flex bg-slate-100 p-1.5 rounded-2xl overflow-x-auto no-scrollbar shadow-inner gap-1 shrink-0">
+                <div className="flex bg-white/70 p-1.5 rounded-2xl border border-white shadow-inner overflow-x-auto no-scrollbar gap-1 shrink-0 w-full md:w-auto">
                   <button
                     onClick={() => setCommSubTab("SCREENING")}
-                    className={`px-4 py-2 text-xs font-black rounded-xl transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                      commSubTab === "SCREENING" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-800"
+                    className={`flex-1 md:flex-none px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                      commSubTab === "SCREENING" ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25" : "text-slate-600 hover:text-blue-600 hover:bg-white"
                     }`}
                   >
                     <UserCheck className="w-3.5 h-3.5" />
@@ -1591,8 +1642,8 @@ Executive Editorial Board • CyberKrisp`);
                   </button>
                   <button
                     onClick={() => setCommSubTab("MASS")}
-                    className={`px-4 py-2 text-xs font-black rounded-xl transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                      commSubTab === "MASS" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-800"
+                    className={`flex-1 md:flex-none px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                      commSubTab === "MASS" ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25" : "text-slate-600 hover:text-blue-600 hover:bg-white"
                     }`}
                   >
                     <Users className="w-3.5 h-3.5" />
@@ -1600,8 +1651,8 @@ Executive Editorial Board • CyberKrisp`);
                   </button>
                   <button
                     onClick={() => setCommSubTab("DIRECT")}
-                    className={`px-4 py-2 text-xs font-black rounded-xl transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                      commSubTab === "DIRECT" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-800"
+                    className={`flex-1 md:flex-none px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                      commSubTab === "DIRECT" ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25" : "text-slate-600 hover:text-blue-600 hover:bg-white"
                     }`}
                   >
                     <Mail className="w-3.5 h-3.5" />
@@ -2096,19 +2147,19 @@ Executive Editorial Board • CyberKrisp`);
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.98 }}
-            className="fixed inset-0 z-[200] bg-white overflow-y-auto"
+            className="fixed inset-0 z-[200] bg-[#EAF2FC]/95 backdrop-blur-md overflow-y-auto text-[#0F2547] selection:bg-blue-200"
           >
-            <div className="min-h-screen w-full mx-auto max-w-7xl px-4 sm:px-6 py-6 sm:py-8 flex flex-col">
-              <div className="flex items-center justify-between pb-4 mb-4 border-b">
-                <div className="flex items-center gap-2">
+            <div className="min-h-screen w-full mx-auto max-w-[1600px] px-3 sm:px-6 lg:px-10 py-4 sm:py-6 flex flex-col space-y-5">
+              <div className="clay-card p-4 sm:p-5 rounded-3xl border-2 border-white/95 shadow-md flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
                   <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span className="text-xs font-black uppercase tracking-widest text-[#0F2547]">
+                  <span className="text-xs sm:text-sm font-black uppercase tracking-widest text-[#0F2547]">
                     Live Verification Session
                   </span>
                 </div>
                 <button
                   onClick={() => setIsAttendancePortalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                  className="clay-btn px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider text-slate-700 hover:text-red-600 transition-colors shadow-sm"
                 >
                   Exit Terminal
                 </button>
@@ -2133,9 +2184,9 @@ Executive Editorial Board • CyberKrisp`);
               initial={{ scale: 0.95, y: 10 }}
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 10 }}
-              className="clay-card bg-white max-w-2xl w-full p-6 sm:p-7 space-y-5"
+              className="clay-card max-w-2xl w-full p-6 sm:p-7 space-y-5 rounded-3xl border-2 border-white/95 shadow-2xl"
             >
-              <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div className="flex items-center justify-between pb-4 border-b border-blue-200/50">
                 <div className="flex items-center gap-2.5">
                   <MonitorPlay className="w-5 h-5 text-red-500" />
                   <div>
@@ -2154,7 +2205,7 @@ Executive Editorial Board • CyberKrisp`);
               <div className="space-y-4">
                 {mediaUrls.length > 0 ? (
                   mediaUrls.slice(0, mediaLimit).map((item, idx) => (
-                    <div key={idx} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div key={idx} className="clay-card p-4 rounded-2xl border-2 border-white/95 space-y-2">
                       <span className="text-[9px] font-black uppercase text-blue-600 block">Featured Stream #{idx + 1}</span>
                       <p className="text-xs font-black text-[#0F2547] truncate">{item.title || "Video Stream"}</p>
                       <a 
@@ -2169,7 +2220,7 @@ Executive Editorial Board • CyberKrisp`);
                     </div>
                   ))
                 ) : (
-                  <div className="p-8 text-center bg-slate-50 rounded-2xl border border-slate-200 text-slate-400 text-xs font-bold">
+                  <div className="clay-card p-8 text-center rounded-2xl border-2 border-white/95 text-slate-400 text-xs font-bold">
                     No active media streams found.
                   </div>
                 )}
@@ -2178,7 +2229,7 @@ Executive Editorial Board • CyberKrisp`);
               <div className="pt-2 flex justify-end">
                 <button 
                   onClick={() => setIsPreviewOpen(false)}
-                  className="clay-btn px-5 py-2.5 text-xs font-black text-slate-700"
+                  className="clay-btn px-5 py-2.5 text-xs font-black text-slate-700 shadow-sm"
                 >
                   Close Preview
                 </button>

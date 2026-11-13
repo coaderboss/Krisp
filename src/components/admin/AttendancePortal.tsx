@@ -113,7 +113,7 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
         /* SPA VIEW: HISTORY DETAIL TABLE                            */
         /* ========================================================= */
         <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 clay-card p-6 rounded-3xl border-2 border-white/95 shadow-sm">
             <div className="flex items-start gap-4">
               <button onClick={() => setViewingHistory(null)} className="mt-1 p-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors">
                 <ChevronLeft className="w-5 h-5"/>
@@ -162,7 +162,7 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[500px]">
+          <div className="clay-card rounded-3xl border-2 border-white/95 shadow-sm flex flex-col h-[500px] overflow-hidden">
             <div className="flex-1 overflow-auto rounded-2xl">
               {historyLoading ? (
                 <div className="h-full flex items-center justify-center text-slate-400 font-bold text-sm">
@@ -210,7 +210,7 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
           
           {/* TOP SECTION: LAUNCH OR LIVE SESSION */}
           {!activeSession ? (
-            <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm max-w-2xl mx-auto space-y-6 relative overflow-hidden">
+            <div className="clay-card p-6 sm:p-10 rounded-3xl border-2 border-white/95 shadow-sm max-w-2xl mx-auto space-y-6 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-32 h-32 bg-purple-100/50 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2 pointer-events-none"></div>
               
               <h3 className="text-xl font-extrabold text-[#0F2547]">Launch New Session</h3>
@@ -249,7 +249,7 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           ) : (
-            <div className="bg-white p-6 sm:p-10 rounded-3xl border-2 border-purple-200 shadow-xl max-w-4xl mx-auto flex flex-col md:flex-row gap-8 items-center relative overflow-hidden">
+            <div className="clay-card p-6 sm:p-10 rounded-3xl border-2 border-purple-300 shadow-xl max-w-4xl mx-auto flex flex-col md:flex-row gap-8 items-center relative overflow-hidden">
               <div className="absolute top-0 inset-x-0 h-1.5 bg-purple-500 animate-pulse"></div>
               
               <div className="flex-1 space-y-6 w-full text-center md:text-left">

@@ -77,9 +77,28 @@ export async function loginStudent(formData: FormData) {
       return { error: "Account not found. Please register first." };
     }
 
-    // Security Check: Verify if the email is authenticated
+    // Security Check 1: Verify if the email is authenticated
     if (!existingUser.emailVerified) {
       return { error: "Please verify your email before logging in. Check your inbox for the verification link." };
+    }
+
+    // Security Check 2: Account Role & 2FA Enforcement (Least Privilege & MFA Mandate)
+    if (existingUser.role === "EXECUTIVE") {
+      return { 
+        error: "Core Team Account Detected: Executive accounts require Two-Factor Authentication (OTP). Please sign in via the Executive Login portal.",
+        role: "EXECUTIVE" 
+      };
+    }
+
+    if (existingUser.role === "CLUB_ADMIN") {
+      return { 
+        error: "Administrative Account Detected: Supreme Admin accounts must sign in via the Admin Console.",
+        role: "CLUB_ADMIN" 
+      };
+    }
+
+    if (existingUser.role !== "STUDENT") {
+      return { error: "Access Denied: This portal is restricted to registered students." };
     }
 
     await signIn("credentials", { email, password, redirectTo: "/dashboard" });

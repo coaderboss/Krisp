@@ -48,7 +48,9 @@ import {
   Radio,
   Compass,
   Cpu,
-  EyeOff
+  EyeOff,
+  ShieldCheck,
+  Filter
 } from "lucide-react";
 import { getStudentDashboardData, submitStudentForm, nudgeAdmin, getStudentEvents } from "@/actions/student";
 import { getActiveSessionForStudent, markStudentAttendance } from "@/actions/attendance";
@@ -215,6 +217,7 @@ export default function StudentDashboard() {
   const [attendanceCode, setAttendanceCode] = useState("");
   const [isScanning, setIsScanning] = useState(false);
   const [attendances, setAttendances] = useState<any[]>([]);
+  const [activityFilter, setActivityFilter] = useState<"ALL" | "ATTENDANCE" | "FORMS">("ALL");
 
   // Calendar Dynamic Navigation States (Executive 1:1 Design)
   const today = new Date();
@@ -230,6 +233,78 @@ export default function StudentDashboard() {
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
   const firstDay = new Date(currentYear, currentMonth, 1).getDay();
   const monthName = new Date(currentYear, currentMonth).toLocaleString('default', { month: 'long' });
+
+  // Consolidated & Chronologically Sorted Activity Stream (Persisted across refreshes)
+  const activityItems = useMemo(() => {
+    const list: Array<{
+      id: string;
+      type: "ATTENDANCE" | "MAIN_APP" | "FORM_RESPONSE";
+      title: string;
+      date: string;
+      status: string;
+      mode?: string;
+      details?: any;
+    }> = [];
+
+    // 1. Add attendance records from database
+    attendances.forEach((att, idx) => {
+      list.push({
+        id: att.id || `att-${idx}`,
+        type: "ATTENDANCE",
+        title: att.eventName || "Club Session Attendance",
+        date: att.date || att.sessionDate || new Date().toISOString(),
+        status: "VERIFIED",
+        mode: att.mode || "CODE",
+        details: {
+          eventType: att.eventType || "CLUB SESSION",
+          sessionDate: att.sessionDate
+        }
+      });
+    });
+
+    // 2. Add main presenter application
+    if (data?.mainApp) {
+      list.push({
+        id: data.mainApp.id || "main-app",
+        type: "MAIN_APP",
+        title: `Presenter Queue: ${data.mainApp.topicInterested || "Cybersecurity Bulletin"}`,
+        date: data.mainApp.appliedAt || new Date().toISOString(),
+        status: data.mainApp.status || "WAITING",
+        details: {
+          hasNudged: data.mainApp.hasNudged,
+          nudgeDate: data.mainApp.nudgeDate
+        }
+      });
+    }
+
+    // 3. Add other form responses
+    if (data?.otherResponses && Array.isArray(data.otherResponses)) {
+      data.otherResponses.forEach((res: any, idx: number) => {
+        list.push({
+          id: res.id || `form-${idx}`,
+          type: "FORM_RESPONSE",
+          title: res.form?.title || "Event Registration Form",
+          date: res.submittedAt || res.createdAt || new Date().toISOString(),
+          status: "VAULTED",
+          details: {
+            formId: res.formId
+          }
+        });
+      });
+    }
+
+    return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [attendances, data]);
+
+  const filteredActivities = useMemo(() => {
+    if (activityFilter === "ATTENDANCE") {
+      return activityItems.filter(item => item.type === "ATTENDANCE");
+    }
+    if (activityFilter === "FORMS") {
+      return activityItems.filter(item => item.type === "MAIN_APP" || item.type === "FORM_RESPONSE");
+    }
+    return activityItems;
+  }, [activityItems, activityFilter]);
 
   // Filter events on the specifically clicked day
   const eventsOnSelectedDate = useMemo(() => {
@@ -317,6 +392,9 @@ export default function StudentDashboard() {
           mainApp: res.mainApp || null,
           otherResponses: res.otherResponses || []
         });
+        if (res.attendanceRecords) {
+          setAttendances(res.attendanceRecords);
+        }
       }
 
       const evRes = await getStudentEvents();
@@ -356,6 +434,17 @@ export default function StudentDashboard() {
     }
   }, [currentView, activeSession]);
 
+  // 🟢 UX FIX: Automatically scroll to top whenever SPA sub-view changes
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      const timer = setTimeout(() => {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [currentView]);
+
   async function handleFormSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!selectedForm?.id || (selectedForm.hasDeclaration && !declarationAccepted)) return;
@@ -372,6 +461,9 @@ export default function StudentDashboard() {
       await loadData(); 
       setCurrentView("STATUS"); 
       setFormLoading(false);
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      }
     } else {
       notify(res.error || "Submission failed.", "error");
       setFormLoading(false);
@@ -418,17 +510,26 @@ export default function StudentDashboard() {
     }
 
     setCurrentView(skipInstructions ? "FORM" : "INSTRUCTIONS");
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }
   };
 
   const handleStatusClick = (form: any) => {
     setSelectedForm(form);
     setCurrentView("STATUS");
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }
   };
 
   const backToDashboard = () => {
     setCurrentView("DASHBOARD");
     setSelectedForm(null);
     setDeclarationAccepted(false);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }
   };
 
   const getInstructionData = () => {
@@ -457,10 +558,10 @@ export default function StudentDashboard() {
     const res = await markStudentAttendance(activeSession.id, payload);
     
     if (res.success) {
-      setAttendances([{ eventName: activeSession.title, date: new Date().toISOString() }, ...attendances]);
       notify("Attendance Verified & Marked Successfully!", "success");
       setAttendanceCode("");
       setIsScanning(false);
+      await loadData();
       setCurrentView("ACTIVITY_LOG");
     } else {
       notify(res.error || "Verification failed.", "error");
@@ -470,18 +571,18 @@ export default function StudentDashboard() {
 
   if (loading === "init") {
     return (
-      <div className="flex flex-col justify-center h-screen items-center bg-[#EAF2FC]">
-        <div className="w-16 h-16 rounded-3xl clay-card flex items-center justify-center text-blue-600 mb-4 animate-pulse shadow-xl">
+      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 rounded-3xl clay-card border-2 border-white/95 flex items-center justify-center text-blue-600 mb-4 animate-pulse shadow-lg">
           <Activity className="w-8 h-8" />
         </div>
-        <p className="text-[#0F2547] font-black uppercase tracking-widest text-xs">Loading Student Portal</p>
-        <p className="text-slate-400 font-semibold text-[10px] mt-1">Connecting to Club Datastream &amp; Schedule Matrix...</p>
+        <h2 className="text-lg font-black text-[#0F2547] uppercase tracking-wider">Loading Student Portal</h2>
+        <p className="text-xs font-semibold text-slate-500 mt-1">Connecting to Club Datastream &amp; Schedule Matrix...</p>
       </div>
     );
   }
 
   return (
-    <div className="w-full max-w-[1850px] mx-auto space-y-6 sm:space-y-8 animate-in fade-in pb-24 overflow-x-hidden relative min-h-[90vh]">
+    <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 animate-in fade-in pb-24 overflow-x-hidden relative min-h-[90vh]">
       
       {/* FLOATING TOAST NOTIFICATION */}
       <AnimatePresence>
@@ -512,10 +613,10 @@ export default function StudentDashboard() {
       {/* ========================================================= */}
       {/* 1. SOFT CLAYMORPHIC GLOBAL HEADER BANNER                  */}
       {/* ========================================================= */}
-      <div className="clay-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-white/80 shadow-md">
+      <header className="clay-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-2 border-white/95 shadow-md rounded-[32px]">
         <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl clay-soft-blue flex items-center justify-center shrink-0 border border-white shadow-inner">
-            <Shield className="w-6 h-6 sm:w-7 sm:h-7 text-blue-600" />
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl clay-navy flex items-center justify-center shrink-0 shadow-lg">
+            <Shield className="w-6 h-6 sm:w-7 sm:h-7 text-cyan-300" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap mb-1">
@@ -558,7 +659,7 @@ export default function StudentDashboard() {
             </button>
           )}
         </div>
-      </div>
+      </header>
 
       {/* ========================================================= */}
       {/* VIEW 1: MAIN STUDENT DASHBOARD (LONG-SCROLL MISSION DECK) */}
@@ -573,7 +674,7 @@ export default function StudentDashboard() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             
             {/* SMART SCHEDULE MATRIX & AGENDA (8 Cols) */}
-            <div className="lg:col-span-8 clay-card p-5 sm:p-6 flex flex-col md:flex-row gap-6 border border-white shadow-md">
+            <div className="lg:col-span-8 clay-card p-5 sm:p-6 flex flex-col md:flex-row gap-6 border-2 border-white/95 shadow-sm rounded-3xl">
               
               {/* Left Sub-Deck: Interactive Mini-Calendar (54%) */}
               <div className="w-full md:w-[54%] flex flex-col border-b md:border-b-0 md:border-r border-blue-200/60 pb-5 md:pb-0 md:pr-6">
@@ -776,6 +877,32 @@ export default function StudentDashboard() {
                               </div>
                             );
                           })
+                        ) : events.length > 0 ? (
+                          <div className="space-y-2">
+                            <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block px-1">Other sessions this month:</span>
+                            {events.slice(0, 3).map(ev => {
+                              const evDate = new Date(ev.eventDate);
+                              return (
+                                <div 
+                                  key={ev.id}
+                                  onClick={() => setSelectedDay(evDate.getDate())}
+                                  className="p-2.5 rounded-xl bg-white hover:bg-blue-50/60 border border-slate-100 flex items-center justify-between cursor-pointer group transition-all"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex flex-col items-center justify-center shrink-0 border border-blue-100">
+                                      <span className="text-[8px] font-black uppercase leading-none">{evDate.toLocaleString('default', { month: 'short' })}</span>
+                                      <span className="text-xs font-black leading-none mt-0.5">{evDate.getDate()}</span>
+                                    </div>
+                                    <div className="min-w-0">
+                                      <h6 className="text-[11px] font-black text-[#0F2547] truncate group-hover:text-blue-600 transition-colors">{ev.title}</h6>
+                                      <span className="text-[9px] font-bold text-slate-400">{ev.eventType}</span>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all" />
+                                </div>
+                              );
+                            })}
+                          </div>
                         ) : (
                           <p className="text-[10px] font-bold text-center text-slate-400 py-3">No further events scheduled this month.</p>
                         )}
@@ -797,7 +924,7 @@ export default function StudentDashboard() {
             </div>
 
             {/* EVENT ATTENDANCE TERMINAL GATEWAY (4 Cols) */}
-            <div className="lg:col-span-4 clay-card p-6 flex flex-col justify-between relative overflow-hidden group border border-white shadow-md">
+            <div className="lg:col-span-4 clay-card p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden group border-2 border-white/95 shadow-sm rounded-3xl">
               <div>
                 <div className="flex items-center justify-between mb-4">
                   <div className={`w-12 h-12 rounded-2xl flex items-center justify-center border shadow-inner ${
@@ -888,8 +1015,8 @@ export default function StudentDashboard() {
                   <motion.div 
                     whileHover={{ y: -3 }} 
                     key={form.id} 
-                    className={`clay-card p-6 flex flex-col justify-between h-full relative overflow-hidden transition-all border ${
-                      submitted ? "border-emerald-200 bg-emerald-50/20" : "border-white bg-white/90"
+                    className={`clay-card p-6 flex flex-col justify-between h-full relative overflow-hidden transition-all border-2 border-white/95 rounded-3xl shadow-sm ${
+                      submitted ? "border-emerald-300 bg-emerald-50/20" : ""
                     }`}
                   >
                     <div className="relative z-10 flex flex-col h-full">
@@ -956,78 +1083,122 @@ export default function StudentDashboard() {
           {/* ======================================================== */}
           {/* SECTION 3: RECENT STUDENT ACTIVITY & TELEMETRY STREAM   */}
           {/* ======================================================== */}
-          <div className="clay-card p-5 sm:p-6 space-y-4 border border-white shadow-md">
+          <div className="clay-card p-5 sm:p-6 space-y-4 border-2 border-white/95 shadow-sm rounded-3xl">
             <div className="flex items-center justify-between pb-3 border-b border-blue-200/50">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shadow-inner">
                   <Activity className="w-4 h-4" />
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-[#0F2547] uppercase tracking-wider">Your Recent Activity Stream</h3>
-                  <p className="text-[10px] font-bold text-slate-400">Real-time confirmation of your attendances and application submissions.</p>
+                  <p className="text-[10px] font-bold text-slate-400">Cryptographic audit log of your attendances and application submissions.</p>
                 </div>
               </div>
               <button 
                 onClick={() => setCurrentView("ACTIVITY_LOG")} 
-                className="clay-btn px-3 py-1.5 text-[10px] font-black uppercase text-blue-700 hover:text-blue-800"
+                className="clay-btn px-3.5 py-1.5 text-[10px] font-black uppercase text-blue-700 hover:text-blue-800 flex items-center gap-1.5 group shadow-xs"
               >
-                View Full Timeline
+                <span>View Full Timeline</span>
+                <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
               </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
               {/* Card 1: Attendance Logs */}
               {attendances.length > 0 ? (
-                attendances.slice(0, 1).map((att, idx) => (
-                  <div key={idx} className="clay-inset p-3.5 rounded-2xl flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-                      <ScanLine className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[8px] font-black uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded">Attendance Logged</span>
-                      <h5 className="text-xs font-black text-[#0F2547] truncate mt-0.5">{att.eventName}</h5>
-                      <p className="text-[9px] font-semibold text-slate-400">Verified via cryptographic protocol</p>
-                    </div>
+                <motion.div 
+                  whileHover={{ y: -3, scale: 1.01 }} 
+                  onClick={() => { setActivityFilter("ATTENDANCE"); setCurrentView("ACTIVITY_LOG"); }}
+                  className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 cursor-pointer group hover:bg-purple-50/40 transition-colors"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 shadow-inner">
+                    <ScanLine className="w-5 h-5 group-hover:scale-110 transition-transform" />
                   </div>
-                ))
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[8px] font-black uppercase tracking-wider text-purple-700 bg-purple-100/70 px-2 py-0.5 rounded">Attendance Logged</span>
+                      <span className="text-[9px] font-bold text-purple-600">{attendances.length} Session(s)</span>
+                    </div>
+                    <h5 className="text-xs font-black text-[#0F2547] truncate mt-0.5 group-hover:text-purple-900 transition-colors">{attendances[0].eventName}</h5>
+                    <p className="text-[9px] font-semibold text-slate-400">
+                      {new Date(attendances[0].date).toLocaleDateString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  </div>
+                </motion.div>
               ) : (
-                <div className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 text-slate-400">
+                <div 
+                  onClick={() => setCurrentView("ATTENDANCE")}
+                  className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 text-slate-400 cursor-pointer hover:bg-white/60 transition-colors"
+                >
                   <ScanLine className="w-5 h-5 opacity-40 shrink-0" />
-                  <span className="text-xs font-semibold">No recent attendance sessions logged</span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-600 block">No attendances yet</span>
+                    <span className="text-[9px] text-blue-600 font-extrabold flex items-center gap-1">
+                      Check in at Terminal <ArrowRight className="w-2.5 h-2.5" />
+                    </span>
+                  </div>
                 </div>
               )}
 
               {/* Card 2: Core Team Application Status */}
               {data?.mainApp ? (
-                <div className="clay-inset p-3.5 rounded-2xl flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-                    <Award className="w-4 h-4" />
+                <motion.div 
+                  whileHover={{ y: -3, scale: 1.01 }} 
+                  onClick={() => { setActivityFilter("FORMS"); setCurrentView("ACTIVITY_LOG"); }}
+                  className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 cursor-pointer group hover:bg-amber-50/40 transition-colors"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 shadow-inner">
+                    <Award className="w-5 h-5 group-hover:scale-110 transition-transform" />
                   </div>
-                  <div className="min-w-0">
-                    <span className="text-[8px] font-black uppercase tracking-wider text-amber-800 bg-amber-50 px-2 py-0.5 rounded">Core Presenter Queue</span>
-                    <h5 className="text-xs font-black text-[#0F2547] truncate mt-0.5">{data.mainApp.topicInterested}</h5>
-                    <p className="text-[9px] font-semibold text-slate-500">Status: <strong className="text-blue-700">{data.mainApp.status}</strong></p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[8px] font-black uppercase tracking-wider text-amber-800 bg-amber-100/70 px-2 py-0.5 rounded">Core Presenter Queue</span>
+                      <span className="text-[9px] font-black text-amber-700 uppercase">{data.mainApp.status}</span>
+                    </div>
+                    <h5 className="text-xs font-black text-[#0F2547] truncate mt-0.5 group-hover:text-amber-900 transition-colors">{data.mainApp.topicInterested}</h5>
+                    <p className="text-[9px] font-semibold text-slate-500">
+                      Enrolled: {new Date(data.mainApp.appliedAt).toLocaleDateString([], { month: "short", day: "numeric" })}
+                    </p>
                   </div>
-                </div>
+                </motion.div>
               ) : (
-                <div className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 text-slate-400">
+                <div 
+                  onClick={() => {
+                    const queueForm = data?.activeForms?.find((f: any) => f.formMode === "QUEUE" || f.isMaster);
+                    if (queueForm) handleApplyClick(queueForm);
+                    else setCurrentView("ACTIVITY_LOG");
+                  }}
+                  className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 text-slate-400 cursor-pointer hover:bg-white/60 transition-colors"
+                >
                   <Award className="w-5 h-5 opacity-40 shrink-0" />
-                  <span className="text-xs font-semibold">Not enrolled in Weekly Presenter Queue</span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-600 block">Presenter Queue Open</span>
+                    <span className="text-[9px] text-amber-600 font-extrabold flex items-center gap-1">
+                      Enroll in slot <ArrowRight className="w-2.5 h-2.5" />
+                    </span>
+                  </div>
                 </div>
               )}
 
               {/* Card 3: Other Responses */}
               {data?.otherResponses && data.otherResponses.length > 0 ? (
-                <div className="clay-inset p-3.5 rounded-2xl flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4" />
+                <motion.div 
+                  whileHover={{ y: -3, scale: 1.01 }} 
+                  onClick={() => { setActivityFilter("FORMS"); setCurrentView("ACTIVITY_LOG"); }}
+                  className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 cursor-pointer group hover:bg-blue-50/40 transition-colors"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 shadow-inner">
+                    <FileText className="w-5 h-5 group-hover:scale-110 transition-transform" />
                   </div>
-                  <div className="min-w-0">
-                    <span className="text-[8px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded">Form Submission</span>
-                    <h5 className="text-xs font-black text-[#0F2547] truncate mt-0.5">{data.otherResponses[0].form?.title || "Active Intake"}</h5>
-                    <p className="text-[9px] font-semibold text-emerald-600">Encrypted in Vault</p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[8px] font-black uppercase tracking-wider text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded">Form Submission</span>
+                      <span className="text-[9px] font-bold text-blue-600">{data.otherResponses.length} Vaulted</span>
+                    </div>
+                    <h5 className="text-xs font-black text-[#0F2547] truncate mt-0.5 group-hover:text-blue-900 transition-colors">{data.otherResponses[0].form?.title || "Active Intake"}</h5>
+                    <p className="text-[9px] font-semibold text-emerald-600 font-bold">Encrypted in Vault</p>
                   </div>
-                </div>
+                </motion.div>
               ) : (
                 <div className="clay-inset p-3.5 rounded-2xl flex items-center gap-3 text-slate-400">
                   <FileText className="w-5 h-5 opacity-40 shrink-0" />
@@ -1041,7 +1212,7 @@ export default function StudentDashboard() {
           {/* SECTION 4: EXPEDITION CYBERSECURITY ROADMAP             */}
           {/* (Deep Visual Pathway with Framer Motion Interactions)    */}
           {/* ======================================================== */}
-          <div className="clay-card p-6 sm:p-8 space-y-6 border border-white shadow-md relative overflow-hidden">
+          <div className="clay-card p-6 sm:p-8 space-y-6 border-2 border-white/95 shadow-sm rounded-3xl relative overflow-hidden">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-blue-200/50">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center shadow-md">
@@ -1083,12 +1254,12 @@ export default function StudentDashboard() {
                       setRoadmapDetailTab("CURRICULUM");
                       setCurrentView("ROADMAP_DETAIL");
                     }}
-                    className={`clay-card p-5 cursor-pointer relative overflow-hidden transition-all border ${
+                    className={`clay-card p-5 rounded-2xl cursor-pointer relative overflow-hidden transition-all border-2 ${
                       isCurrent 
-                        ? "border-blue-400 bg-gradient-to-br from-blue-50/50 to-white shadow-lg ring-2 ring-blue-500/20" 
+                        ? "border-blue-400 bg-gradient-to-br from-blue-50/50 to-white shadow-md ring-2 ring-blue-500/20" 
                         : isCompleted
                         ? "border-emerald-200 bg-gradient-to-br from-emerald-50/20 to-white"
-                        : "border-slate-200/80 bg-white/70 hover:border-blue-200"
+                        : "border-white/90 bg-white/70 hover:border-blue-200"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3 mb-3">
@@ -1145,7 +1316,7 @@ export default function StudentDashboard() {
           initial={{ opacity: 0, scale: 0.98 }} 
           animate={{ opacity: 1, scale: 1 }} 
           transition={{ type: "spring", stiffness: 200, damping: 20 }} 
-          className="clay-card p-6 sm:p-10 space-y-8 border border-white shadow-xl"
+          className="clay-card p-6 sm:p-10 space-y-8 border-2 border-white/95 shadow-md rounded-[32px]"
         >
           {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-6 border-b border-blue-200/50">
@@ -1307,7 +1478,7 @@ export default function StudentDashboard() {
             
             {/* LEFT: INSTRUCTIONS & JOURNEY TIPS */}
             <div className="md:col-span-5 space-y-5 order-2 md:order-1">
-              <div className="clay-card p-6 space-y-4 h-full border border-white">
+              <div className="clay-card p-6 space-y-4 h-full border-2 border-white/95 shadow-sm rounded-3xl">
                 <h3 className="font-black text-[#0F2547] text-sm uppercase tracking-wider flex items-center gap-2 border-b border-slate-100 pb-3">
                   <Lightbulb className="w-4 h-4 text-amber-500" /> Student Journey Guidelines
                 </h3>
@@ -1363,7 +1534,7 @@ export default function StudentDashboard() {
 
             {/* RIGHT: ANIMATED STATUS MAP */}
             <div className="md:col-span-7 space-y-6 order-1 md:order-2">
-              <div className="clay-card p-6 sm:p-8 text-center border border-white relative overflow-hidden">
+              <div className="clay-card p-6 sm:p-8 text-center border-2 border-white/95 shadow-sm rounded-3xl relative overflow-hidden">
                 <div className="relative z-10 space-y-6">
                   <div>
                     <span className="clay-badge-blue text-[9px] font-black px-3 py-1 rounded-full uppercase tracking-wider">
@@ -1551,7 +1722,7 @@ export default function StudentDashboard() {
       {/* VIEW 5: ACTUAL APPLICATION FORM VIEW                      */}
       {/* ========================================================= */}
       {currentView === "FORM" && selectedForm && (
-        <div className="max-w-3xl mx-auto clay-card p-6 sm:p-10 space-y-6 border border-white shadow-xl animate-in slide-in-from-right-4 duration-300">
+        <div className="max-w-3xl mx-auto clay-card p-6 sm:p-10 space-y-6 border-2 border-white/95 shadow-md rounded-[32px] animate-in slide-in-from-right-4 duration-300">
           <div className="border-b border-blue-200/50 pb-5">
             <h2 className="text-2xl font-black text-[#0F2547]">{selectedForm.title}</h2>
             <p className="text-xs text-slate-500 font-semibold mt-1 leading-relaxed">{selectedForm.description}</p>
@@ -1696,7 +1867,7 @@ export default function StudentDashboard() {
         <motion.div 
           initial={{ opacity: 0, scale: 0.98 }} 
           animate={{ opacity: 1, scale: 1 }} 
-          className="max-w-2xl mx-auto clay-card p-6 sm:p-10 space-y-6 border border-white shadow-xl"
+          className="max-w-2xl mx-auto clay-card p-6 sm:p-10 space-y-6 border-2 border-white/95 shadow-md rounded-[32px]"
         >
           <div className="flex items-center justify-between pb-5 border-b border-blue-200/50">
             <div className="flex items-center gap-3.5">
@@ -1785,84 +1956,273 @@ export default function StudentDashboard() {
       {/* VIEW 7: FULL ACTIVITY TIMELINE LOG (SPA VIEW)             */}
       {/* ========================================================= */}
       {currentView === "ACTIVITY_LOG" && (
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="max-w-4xl mx-auto clay-card p-6 sm:p-10 space-y-6 border border-white shadow-xl">
-          <div className="flex items-center justify-between pb-5 border-b border-blue-200/50">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-inner">
-                <HistoryIcon className="w-6 h-6" />
+        <motion.div 
+          initial={{ opacity: 0, y: 20 }} 
+          animate={{ opacity: 1, y: 0 }} 
+          exit={{ opacity: 0, y: -20 }}
+          transition={{ duration: 0.35, ease: "easeOut" }}
+          className="max-w-5xl mx-auto space-y-6"
+        >
+          {/* 1. Header Banner */}
+          <div className="clay-card p-6 sm:p-7 rounded-[32px] border-2 border-white/95 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl clay-navy flex items-center justify-center shrink-0 shadow-lg">
+                <HistoryIcon className="w-6 h-6 sm:w-7 sm:h-7 text-cyan-300" />
               </div>
-              <div>
-                <h2 className="text-xl font-black text-[#0F2547]">Verified Student Activity History</h2>
-                <p className="text-xs text-slate-500 font-semibold mt-0.5">Complete record of your club presence and applications.</p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap mb-1">
+                  <span className="clay-badge-blue text-[9px] sm:text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider shrink-0">
+                    STUDENT AUDIT LEDGER
+                  </span>
+                  <span className="flex items-center gap-1 text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Cryptographically Vaulted
+                  </span>
+                </div>
+                <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-[#0F2547] tracking-tight">
+                  Activity Timeline &amp; Presence Logs
+                </h2>
+                <p className="text-xs text-slate-500 font-semibold truncate max-w-md mt-0.5">
+                  Complete immutable ledger of your event check-ins, application milestones, and portfolio reviews.
+                </p>
               </div>
             </div>
 
             <button 
               onClick={() => setCurrentView("DASHBOARD")} 
-              className="clay-btn px-4 py-2 text-xs font-black text-slate-700 hover:text-blue-600 shadow-sm"
+              className="clay-btn-primary w-full md:w-auto px-5 py-2.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shrink-0"
             >
-              Back
+              <ChevronLeft className="w-4 h-4" />
+              <span>Return to Dashboard</span>
             </button>
           </div>
 
-          <div className="space-y-3">
-            {attendances.map((att, idx) => (
-              <div key={idx} className="clay-card p-4 rounded-2xl border border-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-                    <ScanLine className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-black text-purple-700 uppercase bg-purple-50 px-2 py-0.5 rounded">Attendance Log</span>
-                    <h5 className="text-xs font-black text-[#0F2547] mt-0.5">{att.eventName}</h5>
-                    <p className="text-[10px] text-slate-400 font-semibold">{new Date(att.date).toLocaleDateString()}</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                  Verified
-                </span>
+          {/* 2. Interactive Telemetry Highlights Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            
+            <div className="clay-card p-5 rounded-3xl border-2 border-white/95 shadow-sm flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 shadow-inner">
+                <ScanLine className="w-6 h-6" />
               </div>
-            ))}
-
-            {data?.mainApp && (
-              <div className="clay-card p-4 rounded-2xl border border-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-                    <Award className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-black text-amber-800 uppercase bg-amber-50 px-2 py-0.5 rounded">Core Presenter Submission</span>
-                    <h5 className="text-xs font-black text-[#0F2547] mt-0.5">{data.mainApp.topicInterested}</h5>
-                    <p className="text-[10px] text-slate-400 font-semibold">{new Date(data.mainApp.appliedAt).toLocaleDateString()}</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-extrabold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200">
-                  {data.mainApp.status}
-                </span>
+              <div>
+                <span className="text-[9px] font-black uppercase tracking-wider text-purple-700 block">Verified Check-ins</span>
+                <p className="text-xl font-black text-[#0F2547] leading-none mt-1">
+                  {attendances.length} <span className="text-xs font-bold text-slate-400">Sessions</span>
+                </p>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">HMAC &amp; QR Gate Clearance</p>
               </div>
-            )}
+            </div>
 
-            {data?.otherResponses?.map((res: any, idx: number) => (
-              <div key={idx} className="clay-card p-4 rounded-2xl border border-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                    <FileText className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-black text-blue-700 uppercase bg-blue-50 px-2 py-0.5 rounded">Event Intake</span>
-                    <h5 className="text-xs font-black text-[#0F2547] mt-0.5">{res.form?.title || "Intake Form"}</h5>
-                    <p className="text-[10px] text-slate-400 font-semibold">{new Date(res.submittedAt || Date.now()).toLocaleDateString()}</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                  Recorded in Vault
-                </span>
+            <div className="clay-card p-5 rounded-3xl border-2 border-white/95 shadow-sm flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 shadow-inner">
+                <Award className="w-6 h-6" />
               </div>
-            ))}
+              <div>
+                <span className="text-[9px] font-black uppercase tracking-wider text-amber-800 block">Presenter Pipeline</span>
+                <p className="text-xl font-black text-[#0F2547] leading-none mt-1">
+                  {data?.mainApp?.status || "Open"}
+                </p>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">
+                  {data?.mainApp ? (data.mainApp.hasNudged ? "Admin Alert Active" : "In Shortlisting Pipeline") : "Slot Enrollment Open"}
+                </p>
+              </div>
+            </div>
 
-            {!data?.mainApp && (!data?.otherResponses || data?.otherResponses.length === 0) && attendances.length === 0 && (
-              <div className="clay-inset p-8 text-center text-xs font-bold text-slate-400 rounded-2xl">
-                No verified records found yet.
+            <div className="clay-card p-5 rounded-3xl border-2 border-white/95 shadow-sm flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 shadow-inner">
+                <FileText className="w-6 h-6" />
+              </div>
+              <div>
+                <span className="text-[9px] font-black uppercase tracking-wider text-blue-700 block">Vaulted Submissions</span>
+                <p className="text-xl font-black text-[#0F2547] leading-none mt-1">
+                  {(data?.otherResponses?.length || 0) + (data?.mainApp ? 1 : 0)} <span className="text-xs font-bold text-slate-400">Records</span>
+                </p>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">Encrypted in Club Database</p>
+              </div>
+            </div>
+
+          </div>
+
+          {/* 3. Category Filter Navigation Bar */}
+          <div className="clay-card p-2 rounded-2xl border-2 border-white/95 shadow-sm flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <button
+                onClick={() => setActivityFilter("ALL")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 ${
+                  activityFilter === "ALL"
+                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
+                    : "text-slate-600 hover:text-blue-600 hover:bg-white/60"
+                }`}
+              >
+                <span>All Records</span>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activityFilter === "ALL" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}>
+                  {activityItems.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActivityFilter("ATTENDANCE")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 ${
+                  activityFilter === "ATTENDANCE"
+                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/20"
+                    : "text-slate-600 hover:text-purple-600 hover:bg-white/60"
+                }`}
+              >
+                <ScanLine className="w-3.5 h-3.5" />
+                <span>Attendances</span>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activityFilter === "ATTENDANCE" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}>
+                  {attendances.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActivityFilter("FORMS")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 ${
+                  activityFilter === "FORMS"
+                    ? "bg-blue-700 text-white shadow-md shadow-blue-600/20"
+                    : "text-slate-600 hover:text-blue-700 hover:bg-white/60"
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Forms &amp; Queues</span>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activityFilter === "FORMS" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}>
+                  {(data?.otherResponses?.length || 0) + (data?.mainApp ? 1 : 0)}
+                </span>
+              </button>
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2 text-[10px] font-extrabold text-slate-400 px-3">
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              <span>Real-Time Audit Sync Active</span>
+            </div>
+          </div>
+
+          {/* 4. Elegant Cyber Timeline Stream with Framer Motion */}
+          <div className="relative pl-6 sm:pl-10 space-y-6 before:absolute before:left-3 sm:before:left-4 before:top-4 before:bottom-4 before:w-0.5 before:bg-gradient-to-b before:from-blue-500 before:via-indigo-400 before:to-emerald-400">
+            <AnimatePresence mode="popLayout">
+              {filteredActivities.map((item, idx) => {
+                const isAttendance = item.type === "ATTENDANCE";
+                const isMainApp = item.type === "MAIN_APP";
+                const isFormResponse = item.type === "FORM_RESPONSE";
+
+                return (
+                  <motion.div
+                    key={item.id}
+                    layout
+                    initial={{ opacity: 0, x: 20 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    transition={{ type: "spring", stiffness: 220, damping: 20, delay: idx * 0.04 }}
+                    whileHover={{ y: -3, scale: 1.008 }}
+                    className="relative clay-card p-5 sm:p-6 rounded-[28px] border-2 border-white/95 shadow-sm space-y-3 overflow-hidden group hover:shadow-md transition-all"
+                  >
+                    {/* Glowing Node on Timeline Axis */}
+                    <div className={`absolute -left-[31px] sm:-left-[47px] top-6 w-6 h-6 rounded-full flex items-center justify-center ring-4 ring-[#EAF2FC] shadow-sm z-10 transition-transform group-hover:scale-125 ${
+                      isAttendance ? "bg-purple-600 text-white shadow-purple-500/30" : 
+                      isMainApp ? "bg-amber-500 text-white shadow-amber-500/30" : 
+                      "bg-blue-600 text-white shadow-blue-500/30"
+                    }`}>
+                      {isAttendance ? <ScanLine className="w-3 h-3" /> : isMainApp ? <Award className="w-3 h-3" /> : <FileText className="w-3 h-3" />}
+                    </div>
+
+                    {/* Top Row: Badges & Status */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-blue-200/40">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
+                          isAttendance ? "bg-purple-100 text-purple-800 border-purple-200" :
+                          isMainApp ? "bg-amber-100 text-amber-900 border-amber-200" :
+                          "bg-blue-100 text-blue-900 border-blue-200"
+                        }`}>
+                          {isAttendance ? "Attendance Check-in" : isMainApp ? "Core Presenter Pipeline" : "Event Registration"}
+                        </span>
+                        
+                        <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          {new Date(item.date).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} • {new Date(item.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+
+                      {/* Status Indicator Pill */}
+                      {isAttendance && (
+                        <span className="flex items-center gap-1 text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> Verified Present
+                        </span>
+                      )}
+
+                      {isMainApp && (
+                        <span className={`flex items-center gap-1 text-[10px] font-black px-2.5 py-0.5 rounded-full border ${
+                          item.status === "WAITING" ? "text-amber-700 bg-amber-50 border-amber-200 animate-pulse" :
+                          item.status === "SHORTLISTED" ? "text-emerald-700 bg-emerald-50 border-emerald-200" :
+                          item.status === "SCREENING_DONE" ? "text-purple-700 bg-purple-50 border-purple-200" :
+                          item.status === "COMPLETED" ? "text-emerald-800 bg-emerald-100 border-emerald-300" :
+                          "text-slate-600 bg-slate-50 border-slate-200"
+                        }`}>
+                          {item.status === "WAITING" ? <Clock className="w-3 h-3" /> : <Award className="w-3 h-3" />}
+                          {item.status}
+                        </span>
+                      )}
+
+                      {isFormResponse && (
+                        <span className="flex items-center gap-1 text-[10px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                          <ShieldCheck className="w-3.5 h-3.5 text-blue-500" /> Vault Stored
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Middle Row: Content & Details */}
+                    <div>
+                      <h4 className="text-base sm:text-lg font-black text-[#0F2547] leading-snug group-hover:text-blue-700 transition-colors">
+                        {item.title}
+                      </h4>
+                      <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                        {isAttendance 
+                          ? `Gate clearance confirmed via ${item.mode === "QR" ? "Camera QR Scanner" : "Dual-Key 6-Character Session PIN"}. Presence record officially credited to your student profile.`
+                          : isMainApp 
+                          ? `Registered for the weekly cybersecurity presenter queue. Candidates are reviewed on a strict FIFO merit pipeline by executive coordinators.`
+                          : `Intake response verified and permanently encrypted in the club database vault.`
+                        }
+                      </p>
+                    </div>
+
+                    {/* Bottom Row: Micro Security Strip */}
+                    <div className="clay-inset px-3.5 py-2 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-slate-500 pt-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-400">ID: #{item.id.slice(-8).toUpperCase()}</span>
+                        <span>•</span>
+                        <span className="text-emerald-600 flex items-center gap-1">
+                          <CheckCircle className="w-3 h-3" /> Audit Verified
+                        </span>
+                      </div>
+                      <span className="text-slate-400">
+                        Protocol: {isAttendance ? `SESSION-${item.mode || "CODE"}` : isMainApp ? "FIFO-QUEUE-v2" : "AES-256-VAULT"}
+                      </span>
+                    </div>
+
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
+
+            {filteredActivities.length === 0 && (
+              <div className="clay-card p-10 text-center rounded-3xl border-2 border-white/95 space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
+                  <HistoryIcon className="w-6 h-6" />
+                </div>
+                <h4 className="text-base font-black text-[#0F2547]">No Activity Records in This Category</h4>
+                <p className="text-xs text-slate-500 font-semibold max-w-sm mx-auto">
+                  {activityFilter === "ATTENDANCE" 
+                    ? "You haven't checked into any attendance sessions yet. Terminal sessions will show up here."
+                    : activityFilter === "FORMS"
+                    ? "No event or presenter applications submitted yet. Browse active forms to register."
+                    : "No student activity history found yet. As you mark attendance and apply for events, records will stream here in real-time."}
+                </p>
+                {activityFilter !== "ALL" && (
+                  <button 
+                    onClick={() => setActivityFilter("ALL")} 
+                    className="clay-btn px-4 py-2 text-xs font-black text-blue-600 hover:text-blue-700"
+                  >
+                    View All Records
+                  </button>
+                )}
               </div>
             )}
           </div>

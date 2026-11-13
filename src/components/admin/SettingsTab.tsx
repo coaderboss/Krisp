@@ -324,7 +324,7 @@ export default function SettingsTab() {
       )}
 
       {/* TOP NAVIGATION MODULE */}
-      <div className="clay-card p-1.5 rounded-2xl flex items-center overflow-x-auto no-scrollbar shadow-sm gap-1 border border-white">
+      <div className="clay-card p-2 sm:p-2.5 rounded-[28px] flex items-center overflow-x-auto no-scrollbar shadow-sm gap-2 border-2 border-white/95">
         <button 
           onClick={() => setSettingsSubTab("BUILDER")} 
           className={`flex-1 px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 transition-all shrink-0 ${
@@ -363,426 +363,257 @@ export default function SettingsTab() {
       {/* 🛠️ PREMIUM SPA EDITOR (NOTION/WEBFLOW STYLE)            */}
       {/* ========================================================= */}
       {settingsSubTab === "BUILDER" && activeForm && (
-        <div className="w-full bg-slate-50 border border-slate-200 rounded-[32px] overflow-hidden flex flex-col min-h-[85vh] h-[calc(100vh-200px)] shadow-xl">
+        <div className="w-full space-y-6 animate-in fade-in">
           {/* EDITOR TOPBAR */}
-          <div className="bg-white px-6 py-4 border-b border-slate-200 flex justify-between items-center z-10 shrink-0">
-            <div className="flex items-center gap-4">
-              <select value={editingFormId || ""} onChange={(e) => setEditingFormId(e.target.value)} className="bg-slate-100 text-[#0F2547] text-sm font-black px-4 py-2 rounded-xl outline-none cursor-pointer border border-slate-200 hover:bg-slate-200">
-                {forms.map(form => <option key={form.id} value={form.id}>{form.isMaster ? "⭐" : "📄"} {form.title}</option>)}
+          <div className="clay-card p-4 sm:p-5 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3 flex-wrap">
+              <select 
+                value={editingFormId || ""} 
+                onChange={(e) => setEditingFormId(e.target.value)} 
+                className="clay-inset text-[#0F2547] text-xs sm:text-sm font-black px-4 py-2.5 rounded-2xl outline-none cursor-pointer border border-slate-200/80 shadow-inner"
+              >
+                {forms.map(form => (
+                  <option key={form.id} value={form.id}>
+                    {form.isMaster ? "⭐" : "📄"} {form.title}
+                  </option>
+                ))}
               </select>
-              <button onClick={handleCreateNewForm} className="text-xs font-bold text-blue-600 hover:text-blue-800 bg-blue-50 px-3 py-2 rounded-lg transition-colors">+ New</button>
+              <button 
+                onClick={handleCreateNewForm} 
+                className="text-xs font-black text-blue-700 bg-blue-50/90 hover:bg-blue-100/90 px-4 py-2.5 rounded-2xl border border-blue-200 shadow-xs transition-all cursor-pointer"
+              >
+                + New Form
+              </button>
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-               <button onClick={() => setBuilderView("INSTRUCTIONS")} className={`px-4 py-1.5 text-[11px] font-extrabold uppercase rounded-lg transition-all ${builderView === "INSTRUCTIONS" ? "bg-white shadow text-blue-600" : "text-slate-500 hover:text-slate-700"}`}>Instructions</button>
-               <button onClick={() => setBuilderView("FIELDS")} className={`px-4 py-1.5 text-[11px] font-extrabold uppercase rounded-lg transition-all ${builderView === "FIELDS" ? "bg-white shadow text-blue-600" : "text-slate-500 hover:text-slate-700"}`}>Form Fields</button>
-               <button onClick={() => setBuilderView("DECLARATION")} className={`px-4 py-1.5 text-[11px] font-extrabold uppercase rounded-lg transition-all ${builderView === "DECLARATION" ? "bg-white shadow text-blue-600" : "text-slate-500 hover:text-slate-700"}`}>Declaration</button>
-               <button onClick={() => setBuilderView("PREVIEW")} className={`px-4 py-1.5 text-[11px] font-extrabold uppercase rounded-lg transition-all flex items-center gap-1 ${builderView === "PREVIEW" ? "bg-emerald-500 shadow text-white" : "bg-slate-200 text-slate-600 hover:bg-slate-300"}`}>
-                 <Play className="w-3 h-3"/> Preview
+            <div className="flex items-center gap-1 bg-white/80 p-1.5 rounded-2xl border border-slate-200/80 shadow-inner overflow-x-auto">
+               <button 
+                 onClick={() => setBuilderView("INSTRUCTIONS")} 
+                 className={`px-3.5 py-2 text-[11px] font-black uppercase rounded-xl transition-all cursor-pointer ${
+                   builderView === "INSTRUCTIONS" ? "bg-[#0F2547] text-white shadow-sm" : "text-slate-500 hover:text-slate-800"
+                 }`}
+               >
+                 Instructions
+               </button>
+               <button 
+                 onClick={() => setBuilderView("FIELDS")} 
+                 className={`px-3.5 py-2 text-[11px] font-black uppercase rounded-xl transition-all cursor-pointer ${
+                   builderView === "FIELDS" ? "bg-[#0F2547] text-white shadow-sm" : "text-slate-500 hover:text-slate-800"
+                 }`}
+               >
+                 Form Fields
+               </button>
+               <button 
+                 onClick={() => setBuilderView("DECLARATION")} 
+                 className={`px-3.5 py-2 text-[11px] font-black uppercase rounded-xl transition-all cursor-pointer ${
+                   builderView === "DECLARATION" ? "bg-[#0F2547] text-white shadow-sm" : "text-slate-500 hover:text-slate-800"
+                 }`}
+               >
+                 Declaration
+               </button>
+               <button 
+                 onClick={() => setBuilderView("PREVIEW")} 
+                 className={`px-3.5 py-2 text-[11px] font-black uppercase rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
+                   builderView === "PREVIEW" ? "bg-emerald-600 text-white shadow-sm" : "text-slate-500 hover:text-slate-800"
+                 }`}
+               >
+                 <Play className="w-3.5 h-3.5"/> Preview
                </button>
             </div>
 
             {isAdmin ? (
-              <button onClick={handlePublishForm} disabled={loading === "publish"} className="clay-btn-primary px-6 py-2.5 text-xs font-black uppercase tracking-widest flex items-center gap-2 shadow-md">
+              <button 
+                onClick={handlePublishForm} 
+                disabled={loading === "publish"} 
+                className="clay-btn-primary px-6 py-2.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md cursor-pointer"
+              >
                 <Send className="w-4 h-4"/> {loading === "publish" ? "Saving..." : "Publish Form"}
               </button>
             ) : (
-              <button onClick={handleSubmitForReview} disabled={loading === "publish"} className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2 shadow-md">
-                <Send className="w-4 h-4"/> {loading === "publish" ? "Submitting..." : "Submit for Admin Review"}
+              <button 
+                onClick={handleSubmitForReview} 
+                disabled={loading === "publish"} 
+                className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md cursor-pointer"
+              >
+                <Send className="w-4 h-4"/> {loading === "publish" ? "Submitting..." : "Submit for Review"}
               </button>
             )}
           </div>
 
-          {/* EDITOR WORKSPACE (3-COLUMN LAYOUT) */}
-          <div className="flex flex-1 overflow-hidden">
-            {/* LEFT TOOLBAR */}
-            {builderView === "FIELDS" && (
-              <div className="w-64 bg-white border-r border-slate-200 p-5 overflow-y-auto shrink-0 space-y-6">
+          {/* ========================================================= */}
+          {/* VIEW A: FORM FIELDS (RESPONSIVE 3-COLUMN WORKSPACE)       */}
+          {/* ========================================================= */}
+          {builderView === "FIELDS" && (
+            <div className="flex flex-col lg:flex-row items-start gap-6 w-full">
+              {/* LEFT TOOLBAR */}
+              <div className="w-full lg:w-72 xl:w-80 shrink-0 clay-card p-5 sm:p-6 rounded-3xl border-2 border-white/95 shadow-sm space-y-6 lg:sticky lg:top-24">
                 <div>
-                  <h4 className="text-[10px] font-black uppercase text-slate-400 mb-3 tracking-widest flex items-center gap-1.5"><LayoutPanelLeft className="w-4 h-4"/> Form Settings</h4>
+                  <h4 className="text-[10px] font-black uppercase text-slate-400 mb-3 tracking-widest flex items-center gap-1.5">
+                    <LayoutPanelLeft className="w-4 h-4 text-blue-600"/> Form Settings
+                  </h4>
                   <div className="space-y-3">
-                    <input type="text" value={activeForm.title} onChange={e => updateActiveForm({title: e.target.value})} className="w-full text-sm font-bold bg-slate-50 border border-slate-200 px-3 py-2 rounded-lg" placeholder="Form Title" />
-                    <select value={activeForm.formMode} onChange={e => updateActiveForm({formMode: e.target.value})} className="w-full text-xs font-bold bg-slate-50 border border-slate-200 px-3 py-2 rounded-lg cursor-pointer">
-                      <option value="NORMAL">Normal Mode</option>
-                      <option value="QUEUE">Queue Mode</option>
-                      <option value="EVENT">Event Mode</option>
-                    </select>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Form Title</label>
+                      <input 
+                        type="text" 
+                        value={activeForm.title} 
+                        onChange={e => updateActiveForm({title: e.target.value})} 
+                        className="clay-input w-full text-xs font-bold px-3.5 py-2.5 rounded-xl" 
+                        placeholder="Form Title" 
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Processing Mode</label>
+                      <select 
+                        value={activeForm.formMode} 
+                        onChange={e => updateActiveForm({formMode: e.target.value})} 
+                        className="clay-input w-full text-xs font-bold px-3.5 py-2.5 rounded-xl cursor-pointer"
+                      >
+                        <option value="NORMAL">Normal Mode</option>
+                        <option value="QUEUE">Queue Mode</option>
+                        <option value="EVENT">Event Mode</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
                 <div>
-                  <h4 className="text-[10px] font-black uppercase text-slate-400 mb-3 tracking-widest flex items-center gap-1.5"><PlusCircle className="w-4 h-4"/> Add Elements</h4>
+                  <h4 className="text-[10px] font-black uppercase text-slate-400 mb-3 tracking-widest flex items-center gap-1.5">
+                    <PlusCircle className="w-4 h-4 text-emerald-600"/> Add Elements
+                  </h4>
                   <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => addField("TEXT")} className="flex flex-col items-center justify-center p-3 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-xl text-slate-600 hover:text-blue-700 transition-colors gap-1.5">
-                      <Type className="w-5 h-5"/> <span className="text-[10px] font-bold">Text</span>
+                    <button 
+                      onClick={() => addField("TEXT")} 
+                      className="flex flex-col items-center justify-center p-3 bg-white hover:bg-blue-50 border border-slate-200/80 rounded-2xl text-slate-700 hover:text-blue-700 hover:border-blue-200 transition-all shadow-xs gap-1.5 cursor-pointer"
+                    >
+                      <Type className="w-5 h-5 text-blue-600"/> 
+                      <span className="text-[10px] font-extrabold">Text</span>
                     </button>
-                    <button onClick={() => addField("NUMBER")} className="flex flex-col items-center justify-center p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl text-slate-600 hover:text-orange-700 transition-colors gap-1.5">
-                      <Hash className="w-5 h-5"/> <span className="text-[10px] font-bold">Number</span>
+                    <button 
+                      onClick={() => addField("NUMBER")} 
+                      className="flex flex-col items-center justify-center p-3 bg-white hover:bg-orange-50 border border-slate-200/80 rounded-2xl text-slate-700 hover:text-orange-700 hover:border-orange-200 transition-all shadow-xs gap-1.5 cursor-pointer"
+                    >
+                      <Hash className="w-5 h-5 text-orange-600"/> 
+                      <span className="text-[10px] font-extrabold">Number</span>
                     </button>
-                    <button onClick={() => addField("DROPDOWN")} className="flex flex-col items-center justify-center p-3 bg-slate-50 hover:bg-purple-50 border border-slate-200 rounded-xl text-slate-600 hover:text-purple-700 transition-colors gap-1.5">
-                      <List className="w-5 h-5"/> <span className="text-[10px] font-bold">Select</span>
+                    <button 
+                      onClick={() => addField("DROPDOWN")} 
+                      className="flex flex-col items-center justify-center p-3 bg-white hover:bg-purple-50 border border-slate-200/80 rounded-2xl text-slate-700 hover:text-purple-700 hover:border-purple-200 transition-all shadow-xs gap-1.5 cursor-pointer"
+                    >
+                      <List className="w-5 h-5 text-purple-600"/> 
+                      <span className="text-[10px] font-extrabold">Select</span>
                     </button>
-                    <button onClick={() => addField("CHECKBOX")} className="flex flex-col items-center justify-center p-3 bg-slate-50 hover:bg-amber-50 border border-slate-200 rounded-xl text-slate-600 hover:text-amber-700 transition-colors gap-1.5">
-                      <CheckSquare className="w-5 h-5"/> <span className="text-[10px] font-bold">Choice</span>
+                    <button 
+                      onClick={() => addField("CHECKBOX")} 
+                      className="flex flex-col items-center justify-center p-3 bg-white hover:bg-amber-50 border border-slate-200/80 rounded-2xl text-slate-700 hover:text-amber-700 hover:border-amber-200 transition-all shadow-xs gap-1.5 cursor-pointer"
+                    >
+                      <CheckSquare className="w-5 h-5 text-amber-600"/> 
+                      <span className="text-[10px] font-extrabold">Choice</span>
                     </button>
-                    <button onClick={() => addField("FILE_UPLOAD")} className="col-span-2 flex flex-row items-center justify-center p-3 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl text-slate-600 hover:text-emerald-700 transition-colors gap-2">
-                      <Upload className="w-4 h-4"/> <span className="text-[11px] font-bold">File Upload</span>
+                    <button 
+                      onClick={() => addField("FILE_UPLOAD")} 
+                      className="col-span-2 flex flex-row items-center justify-center p-3 bg-white hover:bg-emerald-50 border border-slate-200/80 rounded-2xl text-slate-700 hover:text-emerald-700 hover:border-emerald-200 transition-all shadow-xs gap-2 cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4 text-emerald-600"/> 
+                      <span className="text-[11px] font-extrabold">File Upload</span>
                     </button>
                   </div>
                 </div>
               </div>
-            )}
 
-            {/* CENTER CANVAS */}
-            <div className={`flex-1 bg-slate-50 overflow-y-auto p-8 relative shadow-inner ${builderView === 'INSTRUCTIONS' ? 'p-0 flex flex-col' : ''}`}>
-              
-              {/* 🟢 NEW: THEME SELECTOR BAR & ENABLE TOGGLE */}
-              {builderView === "INSTRUCTIONS" && (
-                <div className="bg-white border-b border-slate-200 p-4 flex flex-wrap gap-4 items-center justify-between z-20 shadow-sm shrink-0">
-                  <div className="flex items-center gap-4">
-                    <label className="flex items-center gap-2 cursor-pointer bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 transition-colors">
-                      <input 
-                        type="checkbox" 
-                        checked={getInstructionData().isEnabled} 
-                        onChange={(e) => updateInstructionData(undefined, undefined, e.target.checked)} 
-                        className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer" 
-                      />
-                      <span className="text-xs font-black uppercase tracking-widest text-[#0F2547]">Enable Instructions Step</span>
-                    </label>
-                    <div className="h-6 w-px bg-slate-200 hidden sm:block"></div>
-                    <div className="flex items-center gap-2 hidden sm:flex">
-                      <Palette className="w-4 h-4 text-blue-500" />
-                      <span className="text-xs font-black uppercase tracking-widest text-slate-500">Template</span>
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <button onClick={() => updateInstructionData("classic")} className={`px-4 py-2 text-xs font-bold rounded-lg border-2 transition-all ${currentTheme === "classic" ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                      Classic Base
-                    </button>
-                    <button onClick={() => updateInstructionData("cyber")} className={`px-4 py-2 text-xs font-bold rounded-lg border-2 transition-all ${currentTheme === "cyber" ? "border-emerald-500 bg-slate-900 text-emerald-400" : "border-slate-200 bg-slate-800 text-slate-300 hover:bg-slate-700"}`}>
-                      Cyber Noir
-                    </button>
-                    <button onClick={() => updateInstructionData("clay")} className={`px-4 py-2 text-xs font-bold rounded-xl border-2 transition-all ${currentTheme === "clay" ? "border-blue-300 bg-[#eef2f6] shadow-[inset_2px_2px_5px_#c3cad1,inset_-2px_-2px_5px_#ffffff] text-blue-800" : "border-white bg-[#eef2f6] text-slate-600 shadow-[2px_2px_5px_#c3cad1,-2px_-2px_5px_#ffffff]"}`}>
-                      Soft Clay ✨
-                    </button>
-                  </div>
+              {/* CENTER CANVAS */}
+              <div className="flex-1 min-w-0 space-y-4 w-full">
+                <div className="clay-card p-5 sm:p-6 rounded-3xl border-2 border-white/95 shadow-sm text-center">
+                  <span className="text-[10px] font-black uppercase text-blue-600 bg-blue-50 px-3 py-1 rounded-full border border-blue-200 tracking-wider">
+                    Form Canvas
+                  </span>
+                  <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] mt-2">{activeForm.title}</h3>
+                  <p className="text-xs text-slate-500 font-medium mt-1">{activeForm.description || "Click any question below to edit its properties on the right."}</p>
                 </div>
-              )}
 
-              {builderView === "INSTRUCTIONS" && (
-                <div className="flex w-full flex-1 flex-col lg:flex-row overflow-hidden">
-                  {/* Left: Visual Block Editor */}
-                  <div className="w-full lg:w-1/2 p-6 border-r border-slate-200 bg-white flex flex-col h-full overflow-y-auto custom-scrollbar">
-                     <div className="flex items-center justify-between mb-6 shrink-0">
-                       <div>
-                         <h3 className="text-lg font-extrabold text-[#0F2547]">Instruction Builder</h3>
-                         <p className="text-[10px] text-slate-500 uppercase tracking-widest">Build your page block by block</p>
-                       </div>
-                     </div>
-                     
-                     <div className="space-y-4 flex-1">
-                       {currentBlocks.map((block: any) => (
-                         <div key={block.id} className="relative group">
-                           {block.type === 'h3' && (
-                             <div className="flex items-center gap-2">
-                               <Heading className="w-4 h-4 text-blue-500 shrink-0"/>
-                               <input type="text" value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Section Heading..." className="w-full text-lg font-extrabold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"/>
-                             </div>
-                           )}
-                           {block.type === 'p' && (
-                             <div className="flex items-start gap-2">
-                               <FileText className="w-4 h-4 text-slate-400 shrink-0 mt-3"/>
-                               <textarea value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Regular paragraph text... (Use <b>text</b> for bold)" rows={3} className="w-full text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 custom-scrollbar"/>
-                             </div>
-                           )}
-                           {block.type === 'bullet' && (
-                             <div className="flex items-center gap-2">
-                               <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0 ml-2"></span>
-                               <input type="text" value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Bullet point item..." className="w-full text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"/>
-                             </div>
-                           )}
-                           {block.type === 'number' && (
-                             <div className="flex items-center gap-2">
-                               <span className="text-[10px] font-black text-blue-600 bg-blue-100 w-6 h-6 flex items-center justify-center rounded-md shrink-0">#</span>
-                               <input type="text" value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Numbered list item..." className="w-full text-sm font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"/>
-                             </div>
-                           )}
-                           {block.type === 'alert' && (
-                             <div className="flex items-start gap-2">
-                               <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-3"/>
-                               <textarea value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Highlight alert box text..." rows={2} className="w-full text-sm font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-amber-500 custom-scrollbar"/>
-                             </div>
-                           )}
-                           
-                           <button onClick={() => removeInstructionBlock(block.id)} className="absolute top-2 -right-10 p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg opacity-0 group-hover:opacity-100 transition-all"><Trash2 className="w-4 h-4"/></button>
-                         </div>
-                       ))}
-                       
-                       <div className="pt-6 mt-4 border-t border-slate-200 border-dashed">
-                         <p className="text-[10px] font-black uppercase text-slate-400 mb-3 text-center tracking-widest">Add New Block</p>
-                         <div className="flex flex-wrap justify-center gap-2">
-                           <button onClick={() => addInstructionBlock('h3')} className="px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-colors"><Heading className="w-3 h-3"/> Heading</button>
-                           <button onClick={() => addInstructionBlock('p')} className="px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-colors"><Type className="w-3 h-3"/> Paragraph</button>
-                           <button onClick={() => addInstructionBlock('bullet')} className="px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-colors"><List className="w-3 h-3"/> Bullet</button>
-                           <button onClick={() => addInstructionBlock('number')} className="px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-colors"><ListOrdered className="w-3 h-3"/> Number</button>
-                           <button onClick={() => addInstructionBlock('alert')} className="px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-amber-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-colors"><AlertTriangle className="w-3 h-3"/> Alert Box</button>
-                         </div>
-                       </div>
-                     </div>
-                  </div>
-                  
-                  {/* 🟢 NEW: Theme-Aware Live UI Preview */}
-                  <div className={`w-full lg:w-1/2 p-6 overflow-y-auto custom-scrollbar border-t lg:border-t-0 border-slate-200 transition-colors duration-500
-                    ${currentTheme === 'cyber' ? 'bg-slate-950' : currentTheme === 'clay' ? 'bg-[#eef2f6]' : 'bg-slate-50'}`}>
-                     
-                     <div className="mb-6 flex justify-between items-center">
-                       <h3 className={`text-sm font-bold uppercase tracking-widest flex items-center gap-2 ${currentTheme === 'cyber' ? 'text-emerald-500' : 'text-slate-400'}`}><Eye className="w-4 h-4"/> Student View</h3>
-                       <span className={`px-2 py-1 text-[9px] font-black rounded-md border ${currentTheme === 'cyber' ? 'bg-slate-900 border-emerald-900 text-emerald-500' : 'bg-white border-slate-200 text-slate-400'}`}>LIVE SYNC</span>
-                     </div>
-                     
-                     <div className={`p-8 sm:p-10 transition-all duration-500 space-y-6 relative overflow-hidden
-                       ${currentTheme === 'classic' ? 'bg-white rounded-[32px] border border-slate-200 shadow-sm' : ''}
-                       ${currentTheme === 'cyber' ? 'bg-[#0a0f1a] rounded-none border border-emerald-900/50 shadow-[0_0_30px_rgba(16,185,129,0.05)] font-mono text-emerald-50' : ''}
-                       ${currentTheme === 'clay' ? 'bg-[#eef2f6] rounded-[40px] shadow-[12px_12px_24px_#d1d9e2,-12px_-12px_24px_#ffffff] border-[3px] border-white/60' : ''}
-                     `}>
-                        {currentBlocks.length === 0 ? (
-                           <div className={`text-center py-10 text-sm font-bold ${currentTheme === 'cyber' ? 'text-emerald-800' : 'text-slate-400'}`}>Start adding blocks on the left.</div>
-                        ) : (
-                           <div className="relative z-10 space-y-6">
-                             {currentBlocks.map((block: any, idx: number) => {
-                               if (block.type === 'h3') return <h3 key={idx} className={`text-xl sm:text-2xl font-extrabold pb-4 ${currentTheme === 'cyber' ? 'text-emerald-400 border-b border-emerald-900/50 drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]' : currentTheme === 'clay' ? 'text-blue-900 border-b-2 border-white' : 'text-[#0F2547] border-b border-slate-100'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Heading...")}} />;
-                               if (block.type === 'p') return <p key={idx} className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-600 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Paragraph text...")}} />;
-                               if (block.type === 'bullet') return (
-                                 <div key={idx} className="flex gap-3 items-start pl-1 mt-1">
-                                   <div className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1.5 ${currentTheme === 'cyber' ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : currentTheme === 'clay' ? 'bg-blue-400 shadow-[inset_1px_1px_3px_rgba(0,0,0,0.2)]' : 'bg-blue-500'}`}></div>
-                                   <p className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Bullet item...")}} />
-                                 </div>
-                               );
-                               if (block.type === 'number') {
-                                 const numIndex = currentBlocks.slice(0, idx).filter((b: any) => b.type === 'number').length + 1;
-                                 return (
-                                   <div key={idx} className="flex gap-3 items-start mt-1">
-                                     <div className={`w-7 h-7 flex items-center justify-center shrink-0 font-black text-xs
-                                       ${currentTheme === 'classic' ? 'rounded-lg bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : ''}
-                                       ${currentTheme === 'cyber' ? 'rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800' : ''}
-                                       ${currentTheme === 'clay' ? 'rounded-xl bg-[#eef2f6] text-blue-600 shadow-[4px_4px_8px_#d1d9e2,-4px_-4px_8px_#ffffff] border border-white/50' : ''}
-                                     `}>{numIndex}</div>
-                                     <p className={`text-sm leading-relaxed mt-1 ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Numbered item...")}} />
-                                   </div>
-                                 );
-                               }
-                               if (block.type === 'alert') return (
-                                 <div key={idx} className={`p-5 flex gap-3 mt-4 
-                                   ${currentTheme === 'classic' ? 'bg-amber-50 rounded-xl border border-amber-100' : ''}
-                                   ${currentTheme === 'cyber' ? 'bg-red-950/20 rounded-none border-l-2 border-red-500/50' : ''}
-                                   ${currentTheme === 'clay' ? 'bg-[#eef2f6] shadow-[inset_6px_6px_12px_#d1d9e2,inset_-6px_-6px_12px_#ffffff] rounded-2xl border border-white/40' : ''}
-                                 `}>
-                                   <AlertTriangle className={`w-5 h-5 shrink-0 ${currentTheme === 'cyber' ? 'text-red-500 drop-shadow-[0_0_5px_rgba(239,68,68,0.8)]' : currentTheme === 'clay' ? 'text-amber-600' : 'text-amber-500'}`}/>
-                                   <p className={`text-[11px] sm:text-xs font-bold leading-relaxed ${currentTheme === 'cyber' ? 'text-red-300/80' : currentTheme === 'clay' ? 'text-amber-900' : 'text-amber-800'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Alert message...")}} />
-                                 </div>
-                               );
-                               return null;
-                           })}
-                           </div>
-                        )}
-                     </div>
-                  </div>
-                </div>
-                
-              )}
-
-              {builderView === "FIELDS" && (
-                <div className="max-w-7xl w-full mx-auto space-y-6 pb-20 px-4 sm:px-6 lg:px-12">
-                  <div className="text-center mb-10 mt-4">
-                    <h3 className="text-3xl font-extrabold text-[#0F2547]">{activeForm.title}</h3>
-                    <p className="text-sm text-slate-500 mt-2">{activeForm.description || "Add a description in Settings"}</p>
-                  </div>
-                  {activeForm.questions?.map((field: any) => (
-                    <div key={field.id} onClick={() => setActiveFieldId(field.id)} className={`bg-white p-5 rounded-2xl border-2 transition-all cursor-pointer group ${activeFieldId === field.id ? 'border-blue-500 shadow-lg scale-[1.02]' : 'border-transparent shadow-sm hover:border-slate-300'}`}>
-                      <div className="flex items-center gap-3">
-                        <GripVertical className="w-5 h-5 text-slate-300 opacity-0 group-hover:opacity-100 transition-opacity" />
-                        <div className="flex-1">
-                          <label className="block text-sm font-extrabold text-slate-800 mb-1">{field.fieldLabel || "Untitled Question"} {field.isRequired && <span className="text-red-500">*</span>}</label>
-                          {field.fieldType === "TEXT" && <div className="w-full bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-400">{field.placeholder || "Short text response"}</div>}
-                          {field.fieldType === "NUMBER" && <div className="w-full bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-400">{field.placeholder || "Numeric value"}</div>}
-                          {field.fieldType === "DROPDOWN" && <div className="w-full bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-400 flex justify-between">Select... <ChevronDown className="w-4 h-4"/></div>}
-                          {field.fieldType === "CHECKBOX" && (
-                            <div className="space-y-2 mt-2">
-                              {field.options.map((opt:string, i:number) => (
-                                <div key={i} className="flex items-center gap-2 text-sm text-slate-600"><div className={`w-4 h-4 rounded border border-slate-300 ${field.isMultiSelect ? 'rounded-md' : 'rounded-full'}`}></div> {opt}</div>
-                              ))}
-                            </div>
-                          )}
-                          {field.fieldType === "FILE_UPLOAD" && (
-                            <div className="w-full bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col gap-1.5 relative hover:bg-emerald-50 transition-colors">
-                              <input type="file" disabled className="text-xs font-bold text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-[10px] file:font-bold file:bg-blue-50 file:text-blue-700" />
-                              <span className="text-[9px] font-black text-emerald-600 px-1 uppercase tracking-widest mt-1">
-                                {(field.options || []).join(', ')} • MAX {field.maxLength || 5}MB
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                  {(!activeForm.questions || activeForm.questions.length === 0) && (
-                    <div className="text-center py-16 border-2 border-dashed border-slate-300 rounded-3xl text-slate-400">
-                      <MousePointerSquareDashed className="w-10 h-10 mx-auto mb-3 opacity-50"/>
-                      <p className="font-bold text-sm">Form is empty. Add elements from the sidebar.</p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {builderView === "DECLARATION" && (
-                <div className="max-w-4xl w-full mx-auto bg-white p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
-                  <label className="flex items-center gap-3 cursor-pointer bg-slate-50 p-4 rounded-xl border border-slate-200">
-                    <input type="checkbox" checked={activeForm.hasDeclaration} onChange={(e) => updateActiveForm({hasDeclaration: e.target.checked})} className="w-5 h-5 text-amber-600 rounded border-slate-300" />
-                    <span className="text-sm font-extrabold text-slate-800">Enable Official Declaration Checkpoint</span>
-                  </label>
-                  {activeForm.hasDeclaration && (
-                    <div className="space-y-2 animate-in fade-in">
-                      <label className="text-xs font-bold text-slate-500 uppercase tracking-widest">Declaration Statement</label>
-                      <textarea value={activeForm.declarationText || ""} onChange={e => updateActiveForm({declarationText: e.target.value})} rows={5} className="w-full bg-amber-50/50 border border-amber-200 rounded-xl p-4 text-sm font-medium text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-500" placeholder="I agree that the information provided..." />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {builderView === "PREVIEW" && (
-                <div className="max-w-5xl w-full mx-auto space-y-8 pb-20 animate-in fade-in zoom-in-95 mt-8">
-                  <div className="bg-slate-800 text-white text-center py-2 px-4 rounded-full text-[10px] font-black tracking-widest shadow-lg mx-auto w-max mb-6">
-                     STUDENT PORTAL PREVIEW
-                  </div>
-
-                  {currentBlocks.length > 0 && (
-                    <div className={`p-8 sm:p-10 transition-all duration-500 space-y-6 relative overflow-hidden
-                       ${currentTheme === 'classic' ? 'bg-white rounded-[32px] border border-slate-200 shadow-md' : ''}
-                       ${currentTheme === 'cyber' ? 'bg-slate-900 rounded-none border-l-4 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.1)] font-mono text-emerald-50' : ''}
-                       ${currentTheme === 'glass' ? 'bg-white/40 backdrop-blur-xl rounded-[40px] border border-white shadow-2xl ring-1 ring-black/5' : ''}
-                     `}>
-                        {currentTheme === 'glass' && (
-                          <>
-                            <div className="absolute top-0 right-0 w-32 h-32 bg-blue-400/20 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
-                            <div className="absolute bottom-0 left-0 w-32 h-32 bg-purple-400/20 rounded-full blur-3xl translate-y-1/2 -translate-x-1/2"></div>
-                          </>
-                        )}
-                        <div className="relative z-10 space-y-6">
-                          <div className={`text-center mb-8 pb-8 ${currentTheme === 'cyber' ? 'border-b border-emerald-900/50' : currentTheme === 'glass' ? 'border-b border-black/5' : 'border-b border-slate-100'}`}>
-                            <div className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center mb-4 ${currentTheme === 'cyber' ? 'bg-emerald-900/30 text-emerald-500 border border-emerald-500/30' : currentTheme === 'glass' ? 'bg-white/80 shadow-lg text-blue-600' : 'bg-blue-50 text-blue-600'}`}><FileText className="w-8 h-8" /></div>
-                            <h2 className={`text-2xl font-extrabold ${currentTheme === 'cyber' ? 'text-emerald-400' : currentTheme === 'glass' ? 'text-blue-950' : 'text-[#0F2547]'}`}>Official Program Guidelines</h2>
+                {activeForm.questions?.map((field: any) => (
+                  <div 
+                    key={field.id} 
+                    onClick={() => setActiveFieldId(field.id)} 
+                    className={`clay-card p-5 sm:p-6 rounded-3xl border-2 transition-all cursor-pointer group shadow-sm ${
+                      activeFieldId === field.id 
+                        ? 'border-blue-500 shadow-lg ring-4 ring-blue-500/10 scale-[1.01]' 
+                        : 'border-white/95 hover:border-blue-200 hover:-translate-y-0.5'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <GripVertical className="w-5 h-5 text-slate-300 opacity-60 group-hover:opacity-100 transition-opacity shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <label className="block text-xs sm:text-sm font-extrabold text-[#0F2547] mb-1.5">
+                          {field.fieldLabel || "Untitled Question"} {field.isRequired && <span className="text-red-500">*</span>}
+                        </label>
+                        {field.fieldType === "TEXT" && (
+                          <div className="w-full clay-inset rounded-xl p-3 text-xs text-slate-400 font-medium">
+                            {field.placeholder || "Short text response"}
                           </div>
-                          
-                          {currentBlocks.map((block: any, idx: number) => {
-                               if (block.type === 'h3') return <h3 key={idx} className={`text-xl sm:text-2xl font-extrabold pb-3 ${currentTheme === 'cyber' ? 'text-emerald-400 border-b border-emerald-900/50' : currentTheme === 'glass' ? 'text-blue-950 border-b border-black/5' : 'text-[#0F2547] border-b border-slate-100'}`} dangerouslySetInnerHTML={{__html: block.content}} />;
-                               if (block.type === 'p') return <p key={idx} className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-100/70 font-medium' : currentTheme === 'glass' ? 'text-slate-700 font-semibold' : 'text-slate-600 font-medium'}`} dangerouslySetInnerHTML={{__html: block.content}} />;
-                               if (block.type === 'bullet') return (
-                                 <div key={idx} className="flex gap-3 items-start pl-1 mt-1">
-                                   <div className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${currentTheme === 'cyber' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]' : currentTheme === 'glass' ? 'bg-gradient-to-r from-blue-500 to-purple-500' : 'bg-blue-500'}`}></div>
-                                   <p className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-100/70 font-medium' : currentTheme === 'glass' ? 'text-slate-700 font-semibold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: block.content}} />
-                                 </div>
-                               );
-                               if (block.type === 'number') {
-                                 const numIndex = currentBlocks.slice(0, idx).filter((b: any) => b.type === 'number').length + 1;
-                                 return (
-                                   <div key={idx} className="flex gap-3 items-start mt-1">
-                                     <div className={`w-6 h-6 flex items-center justify-center shrink-0 font-black text-xs mt-0.5
-                                       ${currentTheme === 'classic' ? 'rounded-md bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : ''}
-                                       ${currentTheme === 'cyber' ? 'rounded bg-emerald-900/50 text-emerald-400 border border-emerald-500/30' : ''}
-                                       ${currentTheme === 'glass' ? 'rounded-full bg-white/80 text-blue-600 border border-white shadow-md' : ''}
-                                     `}>{numIndex}</div>
-                                     <p className={`text-sm leading-relaxed mt-0.5 ${currentTheme === 'cyber' ? 'text-emerald-100/70 font-medium' : currentTheme === 'glass' ? 'text-slate-700 font-semibold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: block.content}} />
-                                   </div>
-                                 );
-                               }
-                               if (block.type === 'alert') return (
-                                 <div key={idx} className={`p-4 flex gap-3 mt-2 
-                                   ${currentTheme === 'classic' ? 'bg-amber-50 rounded-xl border border-amber-100' : ''}
-                                   ${currentTheme === 'cyber' ? 'bg-red-950/30 rounded-none border-l-4 border-red-500' : ''}
-                                   ${currentTheme === 'glass' ? 'bg-white/50 backdrop-blur-md rounded-2xl border border-white/40 shadow-[0_4px_12px_rgba(0,0,0,0.05)]' : ''}
-                                 `}>
-                                   <AlertTriangle className={`w-5 h-5 shrink-0 ${currentTheme === 'cyber' ? 'text-red-500' : 'text-amber-500'}`}/>
-                                   <p className={`text-[11px] sm:text-xs font-bold leading-relaxed ${currentTheme === 'cyber' ? 'text-red-200' : currentTheme === 'glass' ? 'text-amber-900' : 'text-amber-800'}`} dangerouslySetInnerHTML={{__html: block.content}} />
-                                 </div>
-                               );
-                               return null;
-                           })}
-                           <div className={`mt-10 pt-6 flex justify-end ${currentTheme === 'cyber' ? 'border-t border-emerald-900/50' : currentTheme === 'glass' ? 'border-t border-black/5' : 'border-t border-slate-200'}`}>
-                             <button className={`px-8 py-4 text-sm font-extrabold opacity-50 cursor-not-allowed ${currentTheme === 'cyber' ? 'bg-emerald-600 text-black' : currentTheme === 'glass' ? 'bg-white/80 text-blue-600 shadow-md rounded-2xl' : 'bg-blue-600 text-white shadow-lg rounded-xl'}`}>Acknowledge & Proceed</button>
-                           </div>
-                        </div>
-                    </div>
-                  )}
-
-                  <div className="bg-white p-8 sm:p-10 rounded-[32px] shadow-md border border-slate-200 mt-8">
-                    <div className="border-b border-slate-200 pb-6 mb-8">
-                      <h2 className="text-2xl font-extrabold text-[#0F2547]">{activeForm.title}</h2>
-                      <p className="text-sm text-slate-500 mt-2 bg-blue-50 p-3 rounded-lg border border-blue-100 font-medium">{activeForm.description}</p>
-                    </div>
-
-                    <div className="space-y-8">
-                      {activeForm.questions?.map((field: any, idx: number) => (
-                        <div key={idx}>
-                          <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider mb-2 ml-1">
-                            {field.fieldLabel} {field.isRequired && <span className="text-red-500">*</span>}
-                          </label>
-                          {field.fieldType === "TEXT" && <input type="text" disabled className="w-full bg-slate-50 border border-slate-200 rounded-xl px-5 py-4 text-sm font-bold opacity-70" placeholder={field.placeholder || "Type your answer..."} />}
-                          {field.fieldType === "NUMBER" && <input type="number" disabled className="w-full bg-slate-50 border border-slate-200 rounded-xl px-5 py-4 text-sm font-bold opacity-70" placeholder={field.placeholder || `Max Length: ${field.maxLength || 'Unlimited'}`} />}
-                          {field.fieldType === "DROPDOWN" && <div className="w-full bg-slate-50 border border-slate-200 rounded-xl px-5 py-4 text-sm font-bold opacity-70 flex justify-between">Select an option... <ChevronDown className="w-4 h-4"/></div>}
-                          {field.fieldType === "CHECKBOX" && (
-                            <div className="space-y-3 mt-3 p-5 rounded-xl border border-slate-100 bg-slate-50/50">
-                              {field.options?.map((opt: string, i: number) => (
-                                <label key={i} className="flex items-center gap-3 opacity-70"><div className={`w-5 h-5 border border-slate-300 bg-white ${field.isMultiSelect ? 'rounded' : 'rounded-full'}`}></div><span className="text-sm font-bold text-slate-700">{opt}</span></label>
-                              ))}
-                            </div>
-                          )}
-                          {field.fieldType === "FILE_UPLOAD" && (
-                            <div className="w-full bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col gap-1.5 opacity-80">
-                              <input type="file" disabled className="text-xs font-bold text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-[10px] file:font-bold file:bg-blue-50 file:text-blue-700" />
-                              <span className="text-[9px] font-black text-emerald-600 px-1 uppercase tracking-widest mt-1">
-                                {(field.options || []).join(', ')} • MAX {field.maxLength || 5}MB
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-
-                      {activeForm.hasDeclaration && (
-                        <div className="mt-10 p-6 rounded-2xl bg-amber-50/40 border border-amber-200 relative overflow-hidden">
-                          <div className="absolute top-0 left-0 w-2 h-full bg-amber-500"></div>
-                          <div className="flex items-start gap-4">
-                            <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0 mt-1" />
-                            <label className="flex items-start gap-3.5 opacity-80">
-                              <input type="checkbox" disabled className="mt-1 w-6 h-6 text-amber-600 rounded border-amber-300" />
-                              <span className="text-sm font-medium text-slate-700 leading-relaxed"><strong className="text-amber-800 font-extrabold block mb-1">Strict Official Declaration:</strong>{activeForm.declarationText}</span>
-                            </label>
+                        )}
+                        {field.fieldType === "NUMBER" && (
+                          <div className="w-full clay-inset rounded-xl p-3 text-xs text-slate-400 font-medium">
+                            {field.placeholder || "Numeric value"}
                           </div>
-                        </div>
-                      )}
-
-                      <div className="pt-6 mt-8 border-t border-slate-200">
-                        <button disabled className="bg-blue-600 text-white w-full py-5 text-sm font-extrabold uppercase tracking-widest rounded-xl shadow-lg opacity-50 cursor-not-allowed">Submit Secure Application</button>
+                        )}
+                        {field.fieldType === "DROPDOWN" && (
+                          <div className="w-full clay-inset rounded-xl p-3 text-xs text-slate-400 font-medium flex justify-between items-center">
+                            <span>Select an option...</span> 
+                            <ChevronDown className="w-4 h-4"/>
+                          </div>
+                        )}
+                        {field.fieldType === "CHECKBOX" && (
+                          <div className="space-y-2 mt-2">
+                            {field.options.map((opt: string, i: number) => (
+                              <div key={i} className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600">
+                                <div className={`w-4 h-4 rounded border-2 border-slate-300 ${field.isMultiSelect ? 'rounded-md' : 'rounded-full'}`}></div> 
+                                <span>{opt}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {field.fieldType === "FILE_UPLOAD" && (
+                          <div className="w-full clay-inset rounded-xl p-3.5 flex flex-col gap-1.5">
+                            <span className="text-xs font-bold text-slate-500">📎 Upload file attachment</span>
+                            <span className="text-[9px] font-black text-emerald-600 uppercase tracking-widest">
+                              {(field.options || []).join(', ')} • MAX {field.maxLength || 5}MB
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
+                ))}
 
-            {/* RIGHT SIDEBAR */}
-            {builderView === "FIELDS" && (
-              <div className="w-80 bg-white border-l border-slate-200 flex flex-col shrink-0">
-                <div className="p-4 border-b border-slate-200 bg-slate-50">
-                  <h3 className="text-xs font-black uppercase tracking-widest text-slate-500">Properties Panel</h3>
+                {(!activeForm.questions || activeForm.questions.length === 0) && (
+                  <div className="text-center py-16 clay-card rounded-3xl border-2 border-dashed border-slate-300 text-slate-400 space-y-2">
+                    <MousePointerSquareDashed className="w-10 h-10 mx-auto opacity-50"/>
+                    <p className="font-extrabold text-sm text-[#0F2547]">Form is currently empty</p>
+                    <p className="text-xs text-slate-500">Click elements in the left toolbox to add questions to this form.</p>
+                  </div>
+                )}
+              </div>
+
+              {/* RIGHT SIDEBAR */}
+              <div className="w-full lg:w-80 xl:w-96 shrink-0 clay-card p-5 sm:p-6 rounded-3xl border-2 border-white/95 shadow-sm space-y-5 lg:sticky lg:top-24">
+                <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
+                    <Settings className="w-4 h-4 text-blue-600"/> Properties Panel
+                  </h3>
+                  {activeField && (
+                    <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 uppercase">
+                      Active
+                    </span>
+                  )}
                 </div>
                 
-                <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
-                  {activeField ? (() => {
-                    const fieldIndex = activeForm.questions.findIndex((f:any) => f.id === activeFieldId);
-                    return (
-                    <div className="space-y-6 animate-in slide-in-from-right-4">
+                {activeField ? (() => {
+                  const fieldIndex = activeForm.questions.findIndex((f:any) => f.id === activeFieldId);
+                  return (
+                    <div className="space-y-5 animate-in slide-in-from-right-4">
                       {/* FIELD ACTIONS */}
-                      <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                      <div className="flex items-center gap-2 clay-inset p-2 rounded-2xl border border-slate-200/80">
                         <select 
                           value={activeField.fieldType} 
                           onChange={(e) => {
@@ -792,7 +623,7 @@ export default function SettingsTab() {
                             if (newType === 'FILE_UPLOAD') { options = ['.pdf', '.jpg', '.png']; maxLength = 5; }
                             updateActiveForm({ questions: activeForm.questions.map((f:any) => f.id === activeFieldId ? { ...f, fieldType: newType, options, maxLength } : f) });
                           }} 
-                          className="flex-1 bg-white border border-slate-200 text-xs font-extrabold text-slate-700 py-2 px-2 rounded-lg cursor-pointer outline-none shadow-sm"
+                          className="flex-1 bg-white border border-slate-200 text-xs font-extrabold text-slate-700 py-2 px-2.5 rounded-xl cursor-pointer outline-none shadow-xs"
                         >
                           <option value="TEXT">Text Field</option>
                           <option value="NUMBER">Number Field</option>
@@ -801,47 +632,47 @@ export default function SettingsTab() {
                           <option value="FILE_UPLOAD">File Upload Config</option>
                         </select>
                         <div className="flex items-center gap-1">
-                          <button onClick={() => moveField(fieldIndex, "up")} disabled={fieldIndex === 0} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:hover:text-slate-600 shadow-sm transition-colors"><ArrowUp className="w-3.5 h-3.5"/></button>
-                          <button onClick={() => moveField(fieldIndex, "down")} disabled={fieldIndex === activeForm.questions.length - 1} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:hover:text-slate-600 shadow-sm transition-colors"><ArrowDown className="w-3.5 h-3.5"/></button>
+                          <button onClick={() => moveField(fieldIndex, "up")} disabled={fieldIndex === 0} className="p-2 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:hover:text-slate-600 shadow-xs transition-colors cursor-pointer" title="Move Up"><ArrowUp className="w-3.5 h-3.5"/></button>
+                          <button onClick={() => moveField(fieldIndex, "down")} disabled={fieldIndex === activeForm.questions.length - 1} className="p-2 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:hover:text-slate-600 shadow-xs transition-colors cursor-pointer" title="Move Down"><ArrowDown className="w-3.5 h-3.5"/></button>
                         </div>
                       </div>
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1.5">Question Label</label>
-                        <input type="text" value={activeField.fieldLabel} onChange={e => updateField(activeField.id, "fieldLabel", e.target.value)} className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-sm font-bold shadow-sm focus:border-blue-500 outline-none" />
+                        <input type="text" value={activeField.fieldLabel} onChange={e => updateField(activeField.id, "fieldLabel", e.target.value)} className="clay-input w-full p-2.5 text-xs sm:text-sm font-bold shadow-xs focus:border-blue-500 outline-none rounded-xl" />
                       </div>
 
                       {(activeField.fieldType === "TEXT" || activeField.fieldType === "NUMBER") && (
                         <>
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1.5">Placeholder Hint</label>
-                            <input type="text" value={activeField.placeholder || ""} onChange={e => updateField(activeField.id, "placeholder", e.target.value)} className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs shadow-sm focus:border-blue-500 outline-none" placeholder="e.g. Enter value..." />
+                            <input type="text" value={activeField.placeholder || ""} onChange={e => updateField(activeField.id, "placeholder", e.target.value)} className="clay-input w-full p-2.5 text-xs shadow-xs focus:border-blue-500 outline-none rounded-xl" placeholder="e.g. Enter value..." />
                           </div>
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1.5">{activeField.fieldType === "NUMBER" ? "Maximum Value Limit (Number)" : "Max Character Length"}</label>
-                            <input type="number" value={activeField.maxLength || ""} onChange={e => updateField(activeField.id, "maxLength", e.target.value ? Number(e.target.value) : null)} className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs shadow-sm focus:border-blue-500 outline-none" placeholder="Leave empty for unlimited" />
+                            <input type="number" value={activeField.maxLength || ""} onChange={e => updateField(activeField.id, "maxLength", e.target.value ? Number(e.target.value) : null)} className="clay-input w-full p-2.5 text-xs shadow-xs focus:border-blue-500 outline-none rounded-xl" placeholder="Leave empty for unlimited" />
                           </div>
                         </>
                       )}
 
                       {(activeField.fieldType === "DROPDOWN" || activeField.fieldType === "CHECKBOX") && (
-                        <div className="space-y-3 p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                          <div className="flex justify-between items-center mb-2">
+                        <div className="space-y-3 p-4 bg-slate-50/80 border border-slate-200/80 rounded-2xl">
+                          <div className="flex justify-between items-center mb-1">
                             <label className="text-xs font-bold text-slate-700">List Options</label>
-                            <button onClick={() => updateField(activeField.id, "options", [...activeField.options, `Option ${activeField.options.length + 1}`])} className="text-[10px] font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded hover:bg-blue-100">+ Add</button>
+                            <button onClick={() => updateField(activeField.id, "options", [...activeField.options, `Option ${activeField.options.length + 1}`])} className="text-[10px] font-black text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 hover:bg-blue-100 cursor-pointer">+ Add</button>
                           </div>
                           {activeField.options.map((opt:string, idx:number) => (
                             <div key={idx} className="flex items-center gap-2">
                               <input type="text" value={opt} onChange={e => {
                                 const newOpts = [...activeField.options]; newOpts[idx] = e.target.value;
                                 updateField(activeField.id, "options", newOpts);
-                              }} className="flex-1 bg-white border border-slate-200 rounded py-1.5 px-2 text-xs outline-none focus:border-blue-400" />
-                              <button onClick={() => updateField(activeField.id, "options", activeField.options.filter((_:any, i:number) => i !== idx))} disabled={activeField.options.length === 1} className="text-red-400 hover:text-red-600 disabled:opacity-30"><Trash2 className="w-4 h-4"/></button>
+                              }} className="flex-1 bg-white border border-slate-200 rounded-xl py-1.5 px-2.5 text-xs outline-none focus:border-blue-400 font-medium" />
+                              <button onClick={() => updateField(activeField.id, "options", activeField.options.filter((_:any, i:number) => i !== idx))} disabled={activeField.options.length === 1} className="text-red-400 hover:text-red-600 disabled:opacity-30 p-1 cursor-pointer"><Trash2 className="w-4 h-4"/></button>
                             </div>
                           ))}
                           {activeField.fieldType === "CHECKBOX" && (
                             <label className="flex items-center gap-2 mt-4 pt-3 border-t border-slate-200 cursor-pointer">
-                              <input type="checkbox" checked={activeField.isMultiSelect} onChange={e => updateField(activeField.id, "isMultiSelect", e.target.checked)} className="rounded text-blue-600 focus:ring-blue-500" />
+                              <input type="checkbox" checked={activeField.isMultiSelect} onChange={e => updateField(activeField.id, "isMultiSelect", e.target.checked)} className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4" />
                               <span className="text-xs font-bold text-slate-700">Allow Multiple Selection</span>
                             </label>
                           )}
@@ -849,8 +680,8 @@ export default function SettingsTab() {
                       )}
 
                       {activeField.fieldType === "FILE_UPLOAD" && (
-                        <div className="space-y-4 p-4 bg-emerald-50/40 border border-emerald-200 rounded-xl shadow-sm">
-                           <div className="flex items-start gap-2 bg-white p-2.5 rounded-lg border border-emerald-200">
+                        <div className="space-y-4 p-4 bg-emerald-50/40 border border-emerald-200 rounded-2xl shadow-xs">
+                           <div className="flex items-start gap-2 bg-white p-2.5 rounded-xl border border-emerald-200">
                              <ShieldAlert className="w-5 h-5 text-emerald-600 shrink-0" />
                              <p className="text-[9px] font-extrabold text-emerald-800 leading-tight">Files will be embedded securely as encrypted base64 binary chunks in DB payload to prevent CDN costs.</p>
                            </div>
@@ -858,7 +689,7 @@ export default function SettingsTab() {
                              <label className="block text-xs font-bold text-slate-700 mb-2">Allowed Formats</label>
                              <div className="flex flex-wrap gap-2">
                                {['.pdf', '.jpg', '.png', '.docx'].map(ext => (
-                                 <label key={ext} className="flex items-center gap-1.5 cursor-pointer bg-white px-2 py-1.5 border border-slate-200 rounded-md shadow-sm">
+                                 <label key={ext} className="flex items-center gap-1.5 cursor-pointer bg-white px-2 py-1.5 border border-slate-200 rounded-lg shadow-xs">
                                    <input type="checkbox" checked={activeField.options.includes(ext)} onChange={e => {
                                       const newOpts = e.target.checked ? [...activeField.options, ext] : activeField.options.filter((o:any) => o !== ext);
                                       updateField(activeField.id, "options", newOpts);
@@ -871,42 +702,333 @@ export default function SettingsTab() {
                            <div className="flex gap-3">
                              <div className="flex-1">
                                 <label className="block text-xs font-bold text-slate-700 mb-1.5">Max Size (MB)</label>
-                                <input type="number" value={activeField.maxLength || 5} onChange={e => updateField(activeField.id, "maxLength", Number(e.target.value))} className="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs shadow-sm outline-none font-bold" min="1" max="50" />
+                                <input type="number" value={activeField.maxLength || 5} onChange={e => updateField(activeField.id, "maxLength", Number(e.target.value))} className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs shadow-xs outline-none font-bold" min="1" max="50" />
                              </div>
                              <div className="flex-1">
                                 <label className="block text-xs font-bold text-slate-700 mb-1.5">Upload Limit</label>
-                                <input type="number" value={activeField.placeholder || 1} onChange={e => updateField(activeField.id, "placeholder", e.target.value)} className="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs shadow-sm outline-none font-bold text-slate-500" placeholder="1" min="1" max="5" />
+                                <input type="number" value={activeField.placeholder || 1} onChange={e => updateField(activeField.id, "placeholder", e.target.value)} className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs shadow-xs outline-none font-bold text-slate-500" placeholder="1" min="1" max="5" />
                              </div>
                            </div>
                         </div>
                       )}
 
                       <div className="space-y-3 pt-4 border-t border-slate-200">
-                        <label className="flex items-center gap-2 cursor-pointer bg-slate-50 p-3 rounded-lg border border-slate-200">
-                          <input type="checkbox" checked={activeField.isRequired} onChange={e => updateField(activeField.id, "isRequired", e.target.checked)} className="rounded text-blue-600" />
+                        <label className="flex items-center gap-2 cursor-pointer bg-slate-50 p-3 rounded-xl border border-slate-200">
+                          <input type="checkbox" checked={activeField.isRequired} onChange={e => updateField(activeField.id, "isRequired", e.target.checked)} className="rounded text-blue-600 w-4 h-4" />
                           <span className="text-xs font-bold text-slate-700">Required Field</span>
                         </label>
-                        <label className="flex items-center gap-2 cursor-pointer bg-amber-50 p-3 rounded-lg border border-amber-200">
-                          <input type="checkbox" checked={activeField.isHighlighted} onChange={e => updateField(activeField.id, "isHighlighted", e.target.checked)} className="rounded text-amber-600" />
+                        <label className="flex items-center gap-2 cursor-pointer bg-amber-50 p-3 rounded-xl border border-amber-200">
+                          <input type="checkbox" checked={activeField.isHighlighted} onChange={e => updateField(activeField.id, "isHighlighted", e.target.checked)} className="rounded text-amber-600 w-4 h-4" />
                           <span className="text-xs font-bold text-amber-800">Pin to Vault Data Table (Max 4)</span>
                         </label>
                       </div>
 
-                      <button onClick={() => removeField(activeField.id)} className="w-full flex items-center justify-center gap-2 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 border border-red-100 py-3 rounded-xl transition-colors mt-6 shadow-sm">
+                      <button onClick={() => removeField(activeField.id)} className="w-full flex items-center justify-center gap-2 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 py-3 rounded-2xl transition-colors mt-6 shadow-xs cursor-pointer">
                         <Trash2 className="w-4 h-4" /> Delete Field
                       </button>
                     </div>
-                    );
-                  })() : (
-                    <div className="text-center py-10 text-slate-400">
-                      <Settings className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                      <p className="text-xs font-bold">Select a field on the canvas to edit its properties.</p>
-                    </div>
-                  )}
+                  );
+                })() : (
+                  <div className="text-center py-12 text-slate-400">
+                    <Settings className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                    <p className="text-xs font-extrabold text-[#0F2547]">No field selected</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Select a field on the canvas to edit its properties.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* VIEW B: INSTRUCTIONS (THEME & VISUAL BLOCK EDITOR)        */}
+          {/* ========================================================= */}
+          {builderView === "INSTRUCTIONS" && (
+            <div className="space-y-6 w-full">
+              {/* Theme Selector Bar */}
+              <div className="clay-card p-4 sm:p-5 rounded-3xl border-2 border-white/95 shadow-sm flex flex-wrap gap-4 items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-2 cursor-pointer bg-white px-3.5 py-2 rounded-2xl border border-slate-200/80 shadow-xs hover:bg-slate-50 transition-colors">
+                    <input 
+                      type="checkbox" 
+                      checked={getInstructionData().isEnabled} 
+                      onChange={(e) => updateInstructionData(undefined, undefined, e.target.checked)} 
+                      className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer" 
+                    />
+                    <span className="text-xs font-black uppercase tracking-widest text-[#0F2547]">Enable Instructions Step</span>
+                  </label>
+                  <div className="h-6 w-px bg-slate-200 hidden sm:block"></div>
+                  <div className="flex items-center gap-2 hidden sm:flex">
+                    <Palette className="w-4 h-4 text-blue-500" />
+                    <span className="text-xs font-black uppercase tracking-widest text-slate-500">Template</span>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => updateInstructionData("classic")} className={`px-4 py-2 text-xs font-bold rounded-xl border-2 transition-all cursor-pointer ${currentTheme === "classic" ? "border-blue-500 bg-blue-50 text-blue-700 shadow-xs" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                    Classic Base
+                  </button>
+                  <button onClick={() => updateInstructionData("cyber")} className={`px-4 py-2 text-xs font-bold rounded-xl border-2 transition-all cursor-pointer ${currentTheme === "cyber" ? "border-emerald-500 bg-slate-900 text-emerald-400 shadow-xs" : "border-slate-200 bg-slate-800 text-slate-300 hover:bg-slate-700"}`}>
+                    Cyber Noir
+                  </button>
+                  <button onClick={() => updateInstructionData("clay")} className={`px-4 py-2 text-xs font-bold rounded-xl border-2 transition-all cursor-pointer ${currentTheme === "clay" ? "border-blue-300 bg-[#eef2f6] shadow-inner text-blue-800" : "border-white bg-[#eef2f6] text-slate-600 shadow-sm"}`}>
+                    Soft Clay ✨
+                  </button>
                 </div>
               </div>
-            )}
-          </div>
+
+              {/* Grid: Editor + Preview */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start w-full">
+                {/* Left: Visual Block Editor */}
+                <div className="clay-card p-6 sm:p-7 rounded-3xl border-2 border-white/95 shadow-sm space-y-5">
+                   <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                     <div>
+                       <h3 className="text-lg font-black text-[#0F2547]">Instruction Builder</h3>
+                       <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Build your page block by block</p>
+                     </div>
+                   </div>
+                   
+                   <div className="space-y-4">
+                     {currentBlocks.map((block: any) => (
+                       <div key={block.id} className="relative group">
+                         {block.type === 'h3' && (
+                           <div className="flex items-center gap-2">
+                             <Heading className="w-4 h-4 text-blue-500 shrink-0"/>
+                             <input type="text" value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Section Heading..." className="w-full text-base sm:text-lg font-extrabold text-slate-800 bg-white border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-xs"/>
+                           </div>
+                         )}
+                         {block.type === 'p' && (
+                           <div className="flex items-start gap-2">
+                             <FileText className="w-4 h-4 text-slate-400 shrink-0 mt-3"/>
+                             <textarea value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Regular paragraph text... (Use <b>text</b> for bold)" rows={3} className="w-full text-xs sm:text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-xs custom-scrollbar"/>
+                           </div>
+                         )}
+                         {block.type === 'bullet' && (
+                           <div className="flex items-center gap-2">
+                             <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0 ml-2"></span>
+                             <input type="text" value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Bullet point item..." className="w-full text-xs sm:text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-xs"/>
+                           </div>
+                         )}
+                         {block.type === 'number' && (
+                           <div className="flex items-center gap-2">
+                             <span className="text-[10px] font-black text-blue-600 bg-blue-100 w-6 h-6 flex items-center justify-center rounded-md shrink-0">#</span>
+                             <input type="text" value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Numbered list item..." className="w-full text-xs sm:text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-xs"/>
+                           </div>
+                         )}
+                         {block.type === 'alert' && (
+                           <div className="flex items-start gap-2">
+                             <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-3"/>
+                             <textarea value={block.content} onChange={(e) => updateInstructionBlock(block.id, e.target.value)} placeholder="Highlight alert box text..." rows={2} className="w-full text-xs sm:text-sm font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-amber-500 custom-scrollbar"/>
+                           </div>
+                         )}
+                         
+                         <button onClick={() => removeInstructionBlock(block.id)} className="absolute top-2 -right-3 p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg opacity-0 group-hover:opacity-100 transition-all cursor-pointer"><Trash2 className="w-4 h-4"/></button>
+                       </div>
+                     ))}
+                     
+                     <div className="pt-6 mt-4 border-t border-slate-200 border-dashed">
+                       <p className="text-[10px] font-black uppercase text-slate-400 mb-3 text-center tracking-widest">Add New Block</p>
+                       <div className="flex flex-wrap justify-center gap-2">
+                         <button onClick={() => addInstructionBlock('h3')} className="px-3 py-1.5 bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-xl border border-slate-200/80 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"><Heading className="w-3 h-3"/> Heading</button>
+                         <button onClick={() => addInstructionBlock('p')} className="px-3 py-1.5 bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-xl border border-slate-200/80 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"><Type className="w-3 h-3"/> Paragraph</button>
+                         <button onClick={() => addInstructionBlock('bullet')} className="px-3 py-1.5 bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-xl border border-slate-200/80 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"><List className="w-3 h-3"/> Bullet</button>
+                         <button onClick={() => addInstructionBlock('number')} className="px-3 py-1.5 bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 text-[11px] font-bold rounded-xl border border-slate-200/80 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"><ListOrdered className="w-3 h-3"/> Number</button>
+                         <button onClick={() => addInstructionBlock('alert')} className="px-3 py-1.5 bg-white hover:bg-blue-50 text-slate-600 hover:text-amber-700 text-[11px] font-bold rounded-xl border border-slate-200/80 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"><AlertTriangle className="w-3 h-3"/> Alert Box</button>
+                       </div>
+                     </div>
+                   </div>
+                </div>
+                
+                {/* Right: Theme-Aware Live UI Preview */}
+                <div className={`clay-card p-6 sm:p-7 rounded-3xl border-2 border-white/95 shadow-sm space-y-5 transition-colors duration-500
+                  ${currentTheme === 'cyber' ? 'bg-slate-950 text-emerald-50' : currentTheme === 'clay' ? 'bg-[#eef2f6]' : 'bg-slate-50'}`}>
+                   
+                   <div className="flex justify-between items-center border-b border-slate-200/60 pb-3">
+                     <h3 className={`text-xs font-black uppercase tracking-widest flex items-center gap-2 ${currentTheme === 'cyber' ? 'text-emerald-500' : 'text-slate-400'}`}><Eye className="w-4 h-4"/> Student View Preview</h3>
+                     <span className={`px-2 py-0.5 text-[9px] font-black rounded-md border ${currentTheme === 'cyber' ? 'bg-slate-900 border-emerald-900 text-emerald-500' : 'bg-white border-slate-200 text-slate-400'}`}>LIVE SYNC</span>
+                   </div>
+                   
+                   <div className={`p-6 sm:p-8 transition-all duration-500 space-y-6 relative overflow-hidden
+                     ${currentTheme === 'classic' ? 'bg-white rounded-2xl border border-slate-200 shadow-xs' : ''}
+                     ${currentTheme === 'cyber' ? 'bg-[#0a0f1a] rounded-none border border-emerald-900/50 shadow-[0_0_30px_rgba(16,185,129,0.05)] font-mono text-emerald-50' : ''}
+                     ${currentTheme === 'clay' ? 'bg-[#eef2f6] rounded-3xl shadow-[8px_8px_16px_#d1d9e2,-8px_-8px_16px_#ffffff] border-[2px] border-white/80' : ''}
+                   `}>
+                      {currentBlocks.length === 0 ? (
+                         <div className={`text-center py-10 text-sm font-bold ${currentTheme === 'cyber' ? 'text-emerald-800' : 'text-slate-400'}`}>Start adding blocks on the left.</div>
+                      ) : (
+                         <div className="relative z-10 space-y-6">
+                           {currentBlocks.map((block: any, idx: number) => {
+                             if (block.type === 'h3') return <h3 key={idx} className={`text-lg sm:text-xl font-extrabold pb-3 ${currentTheme === 'cyber' ? 'text-emerald-400 border-b border-emerald-900/50' : currentTheme === 'clay' ? 'text-blue-900 border-b-2 border-white' : 'text-[#0F2547] border-b border-slate-100'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Heading...")}} />;
+                             if (block.type === 'p') return <p key={idx} className={`text-xs sm:text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-600 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Paragraph text...")}} />;
+                             if (block.type === 'bullet') return (
+                               <div key={idx} className="flex gap-2.5 items-start pl-1 mt-1">
+                                 <div className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${currentTheme === 'cyber' ? 'bg-emerald-500' : currentTheme === 'clay' ? 'bg-blue-500' : 'bg-blue-500'}`}></div>
+                                 <p className={`text-xs sm:text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Bullet item...")}} />
+                               </div>
+                             );
+                             if (block.type === 'number') {
+                               const numIndex = currentBlocks.slice(0, idx).filter((b: any) => b.type === 'number').length + 1;
+                               return (
+                                 <div key={idx} className="flex gap-2.5 items-start mt-1">
+                                   <div className={`w-6 h-6 flex items-center justify-center shrink-0 font-black text-xs
+                                     ${currentTheme === 'classic' ? 'rounded-lg bg-blue-50 text-blue-700 border border-blue-100 shadow-xs' : ''}
+                                     ${currentTheme === 'cyber' ? 'rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800' : ''}
+                                     ${currentTheme === 'clay' ? 'rounded-xl bg-[#eef2f6] text-blue-600 shadow-xs border border-white/50' : ''}
+                                   `}>{numIndex}</div>
+                                   <p className={`text-xs sm:text-sm leading-relaxed mt-0.5 ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Numbered item...")}} />
+                                 </div>
+                               );
+                             }
+                             if (block.type === 'alert') return (
+                               <div key={idx} className={`p-4 flex gap-3 mt-3 
+                                 ${currentTheme === 'classic' ? 'bg-amber-50 rounded-xl border border-amber-100' : ''}
+                                 ${currentTheme === 'cyber' ? 'bg-red-950/20 border-l-2 border-red-500/50' : ''}
+                                 ${currentTheme === 'clay' ? 'bg-[#eef2f6] shadow-inner rounded-2xl border border-white/40' : ''}
+                               `}>
+                                 <AlertTriangle className={`w-4 h-4 shrink-0 ${currentTheme === 'cyber' ? 'text-red-500' : currentTheme === 'clay' ? 'text-amber-600' : 'text-amber-500'}`}/>
+                                 <p className={`text-[11px] sm:text-xs font-bold leading-relaxed ${currentTheme === 'cyber' ? 'text-red-300/80' : currentTheme === 'clay' ? 'text-amber-900' : 'text-amber-800'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "Alert message...")}} />
+                               </div>
+                             );
+                             return null;
+                         })}
+                         </div>
+                      )}
+                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* VIEW C: DECLARATION CHECKPOINT                            */}
+          {/* ========================================================= */}
+          {builderView === "DECLARATION" && (
+            <div className="clay-card max-w-4xl mx-auto p-6 sm:p-8 rounded-3xl border-2 border-white/95 shadow-sm space-y-6">
+              <label className="flex items-center gap-3 cursor-pointer bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                <input type="checkbox" checked={activeForm.hasDeclaration} onChange={(e) => updateActiveForm({hasDeclaration: e.target.checked})} className="w-5 h-5 text-amber-600 rounded border-slate-300 cursor-pointer" />
+                <span className="text-sm font-extrabold text-[#0F2547]">Enable Official Declaration Checkpoint</span>
+              </label>
+              {activeForm.hasDeclaration && (
+                <div className="space-y-2 animate-in fade-in">
+                  <label className="text-xs font-black text-slate-500 uppercase tracking-widest">Declaration Statement</label>
+                  <textarea value={activeForm.declarationText || ""} onChange={e => updateActiveForm({declarationText: e.target.value})} rows={5} className="clay-input w-full rounded-2xl p-4 text-xs sm:text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500" placeholder="I agree that the information provided..." />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* VIEW D: PREVIEW MODE                                      */}
+          {/* ========================================================= */}
+          {builderView === "PREVIEW" && (
+            <div className="max-w-5xl w-full mx-auto space-y-6 pb-20 animate-in fade-in zoom-in-95 mt-4">
+              <div className="bg-[#0F2547] text-white text-center py-2 px-5 rounded-full text-[10px] font-black tracking-widest shadow-md mx-auto w-max uppercase">
+                 Student Portal Preview
+              </div>
+
+              {currentBlocks.length > 0 && (
+                <div className={`p-8 sm:p-10 transition-all duration-500 space-y-6 relative overflow-hidden
+                   ${currentTheme === 'classic' ? 'clay-card rounded-3xl border-2 border-white/95 shadow-md' : ''}
+                   ${currentTheme === 'cyber' ? 'bg-slate-900 rounded-none border-l-4 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.1)] font-mono text-emerald-50' : ''}
+                   ${currentTheme === 'clay' ? 'bg-[#eef2f6] rounded-3xl shadow-[10px_10px_20px_#d1d9e2,-10px_-10px_20px_#ffffff] border-2 border-white' : ''}
+                 `}>
+                    <div className="relative z-10 space-y-6">
+                      <div className={`text-center mb-8 pb-8 ${currentTheme === 'cyber' ? 'border-b border-emerald-900/50' : 'border-b border-slate-200/80'}`}>
+                        <div className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center mb-4 ${currentTheme === 'cyber' ? 'bg-emerald-900/30 text-emerald-500 border border-emerald-500/30' : 'bg-blue-50 text-blue-600 border border-blue-200'}`}><FileText className="w-8 h-8" /></div>
+                        <h2 className={`text-2xl font-black ${currentTheme === 'cyber' ? 'text-emerald-400' : 'text-[#0F2547]'}`}>Official Program Guidelines</h2>
+                      </div>
+                      
+                      {currentBlocks.map((block: any, idx: number) => {
+                           if (block.type === 'h3') return <h3 key={idx} className={`text-xl sm:text-2xl font-extrabold pb-3 ${currentTheme === 'cyber' ? 'text-emerald-400 border-b border-emerald-900/50' : 'text-[#0F2547] border-b border-slate-100'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "")}} />;
+                           if (block.type === 'p') return <p key={idx} className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-100/70 font-medium' : 'text-slate-600 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "")}} />;
+                           if (block.type === 'bullet') return (
+                             <div key={idx} className="flex gap-3 items-start pl-1 mt-1">
+                               <div className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${currentTheme === 'cyber' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]' : 'bg-blue-500'}`}></div>
+                               <p className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-100/70 font-medium' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "")}} />
+                             </div>
+                           );
+                           if (block.type === 'number') {
+                             const numIndex = currentBlocks.slice(0, idx).filter((b: any) => b.type === 'number').length + 1;
+                             return (
+                               <div key={idx} className="flex gap-3 items-start mt-1">
+                                 <div className={`w-6 h-6 flex items-center justify-center shrink-0 font-black text-xs mt-0.5
+                                   ${currentTheme === 'classic' ? 'rounded-md bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : ''}
+                                   ${currentTheme === 'cyber' ? 'rounded bg-emerald-900/50 text-emerald-400 border border-emerald-500/30' : ''}
+                                   ${currentTheme === 'clay' ? 'rounded-xl bg-[#eef2f6] text-blue-600 shadow-sm border border-white' : ''}
+                                 `}>{numIndex}</div>
+                                 <p className={`text-sm leading-relaxed mt-0.5 ${currentTheme === 'cyber' ? 'text-emerald-100/70 font-medium' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "")}} />
+                               </div>
+                             );
+                           }
+                           if (block.type === 'alert') return (
+                             <div key={idx} className={`p-4 flex gap-3 mt-2 
+                               ${currentTheme === 'classic' ? 'bg-amber-50 rounded-xl border border-amber-100' : ''}
+                               ${currentTheme === 'cyber' ? 'bg-red-950/30 rounded-none border-l-4 border-red-500' : ''}
+                               ${currentTheme === 'clay' ? 'bg-[#eef2f6] shadow-inner rounded-2xl border border-white/40' : ''}
+                             `}>
+                               <AlertTriangle className={`w-5 h-5 shrink-0 ${currentTheme === 'cyber' ? 'text-red-500' : 'text-amber-500'}`}/>
+                               <p className={`text-[11px] sm:text-xs font-bold leading-relaxed ${currentTheme === 'cyber' ? 'text-red-200' : 'text-amber-800'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content || "")}} />
+                             </div>
+                           );
+                           return null;
+                       })}
+                       <div className="mt-8 pt-6 flex justify-end border-t border-slate-200/80">
+                         <button className="clay-btn-primary px-8 py-3.5 text-xs font-black uppercase tracking-wider opacity-60 cursor-not-allowed">Acknowledge & Proceed</button>
+                       </div>
+                    </div>
+                </div>
+              )}
+
+              <div className="clay-card p-6 sm:p-10 rounded-3xl border-2 border-white/95 shadow-sm space-y-6">
+                <div className="border-b border-slate-200 pb-5 mb-6">
+                  <h2 className="text-2xl font-black text-[#0F2547]">{activeForm.title}</h2>
+                  <p className="text-xs text-slate-500 mt-1 font-medium">{activeForm.description}</p>
+                </div>
+
+                <div className="space-y-6">
+                  {activeForm.questions?.map((field: any, idx: number) => (
+                    <div key={idx} className="space-y-2">
+                      <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                        {field.fieldLabel} {field.isRequired && <span className="text-red-500">*</span>}
+                      </label>
+                      {field.fieldType === "TEXT" && <input type="text" disabled className="w-full clay-inset rounded-xl px-4 py-3 text-xs sm:text-sm font-bold opacity-70" placeholder={field.placeholder || "Type your answer..."} />}
+                      {field.fieldType === "NUMBER" && <input type="number" disabled className="w-full clay-inset rounded-xl px-4 py-3 text-xs sm:text-sm font-bold opacity-70" placeholder={field.placeholder || `Max Length: ${field.maxLength || 'Unlimited'}`} />}
+                      {field.fieldType === "DROPDOWN" && <div className="w-full clay-inset rounded-xl px-4 py-3 text-xs sm:text-sm font-bold opacity-70 flex justify-between items-center"><span>Select an option...</span> <ChevronDown className="w-4 h-4"/></div>}
+                      {field.fieldType === "CHECKBOX" && (
+                        <div className="space-y-2.5 p-4 rounded-xl clay-inset">
+                          {field.options?.map((opt: string, i: number) => (
+                            <label key={i} className="flex items-center gap-2.5 opacity-70 cursor-not-allowed"><div className={`w-4 h-4 border border-slate-300 bg-white ${field.isMultiSelect ? 'rounded' : 'rounded-full'}`}></div><span className="text-xs font-bold text-slate-700">{opt}</span></label>
+                          ))}
+                        </div>
+                      )}
+                      {field.fieldType === "FILE_UPLOAD" && (
+                        <div className="w-full clay-inset rounded-xl p-3 flex flex-col gap-1.5 opacity-80">
+                          <span className="text-xs font-bold text-slate-500">📎 Upload file attachment</span>
+                          <span className="text-[9px] font-black text-emerald-600 uppercase tracking-widest">
+                            {(field.options || []).join(', ')} • MAX {field.maxLength || 5}MB
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+
+                  {activeForm.hasDeclaration && (
+                    <div className="mt-8 p-5 rounded-2xl bg-amber-50/70 border border-amber-200">
+                      <div className="flex items-start gap-3">
+                        <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <label className="flex items-start gap-2.5 opacity-80">
+                          <input type="checkbox" disabled className="mt-1 w-4 h-4 text-amber-600 rounded border-amber-300" />
+                          <span className="text-xs font-medium text-slate-700 leading-relaxed"><strong className="text-amber-800 font-extrabold block mb-0.5">Official Declaration:</strong>{activeForm.declarationText}</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-4 border-t border-slate-200">
+                    <button disabled className="clay-btn-primary w-full py-4 text-xs font-black uppercase tracking-wider opacity-50 cursor-not-allowed">Submit Secure Application</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -914,7 +1036,7 @@ export default function SettingsTab() {
       {settingsSubTab === "PUBLISHED" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 animate-in fade-in">
           {forms.map((form) => (
-            <div key={form.id} className={`clay-card p-6 flex flex-col justify-between ${form.isMaster ? "border-l-4 border-l-amber-400 bg-amber-50/20" : ""}`}>
+            <div key={form.id} className={`clay-card p-6 sm:p-7 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col justify-between ${form.isMaster ? "border-l-4 border-l-amber-400 bg-amber-50/20" : ""}`}>
               <div>
                 <div className="flex justify-between items-start mb-4">
                   <div>
@@ -989,7 +1111,7 @@ export default function SettingsTab() {
 
       {/* ================= DATA VAULT ================= */}
       {settingsSubTab === "RESPONSES" && (
-        <div className="clay-card p-4 sm:p-6 md:p-8 animate-in fade-in space-y-5">
+        <div className="clay-card p-5 sm:p-7 md:p-8 rounded-3xl border-2 border-white/95 shadow-sm animate-in fade-in space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-200 pb-4 gap-3">
             <div>
               <h2 className="text-lg font-extrabold text-[#0F2547] flex items-center gap-2">Data Vault</h2>
@@ -1000,7 +1122,7 @@ export default function SettingsTab() {
             <button onClick={handleExportCSV} className="clay-btn-primary px-4 py-2 text-xs font-bold flex gap-2 transition-transform hover:scale-105 active:scale-95"><Download className="w-4 h-4" /> Export DB</button>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/95 shadow-xs">
             <table className="w-full text-left border-collapse min-w-[650px]">
               <thead className="bg-slate-100 text-[10px] uppercase font-black text-slate-500">
                 <tr>

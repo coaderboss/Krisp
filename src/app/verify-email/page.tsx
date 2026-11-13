@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma"; // CRASH FIXED: Centralized connection pool used
-import { XCircle, CheckCircle, Loader2 } from "lucide-react";
+import { XCircle, CheckCircle, Loader2, ArrowRight, ShieldCheck, UserCheck, Shield } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { connection } from "next/server";
@@ -13,6 +13,8 @@ async function VerificationLogic({ searchParams }: { searchParams: Promise<{ tok
   
   let success = false;
   let message = "Token missing!";
+  let userRole: "STUDENT" | "EXECUTIVE" | "CLUB_ADMIN" = "STUDENT";
+  let isApproved = false;
 
   if (token) {
     const existingToken = await prisma.verificationToken.findUnique({
@@ -20,43 +22,109 @@ async function VerificationLogic({ searchParams }: { searchParams: Promise<{ tok
     });
 
     if (!existingToken) {
-      message = "Invalid or expired verification link!";
+      // Check if user is already verified
+      message = "This verification link is invalid or has already been used. If your account is verified, you can proceed to log in.";
     } else if (new Date(existingToken.expires) < new Date()) {
-      message = "This verification link has expired. Please register again to receive a new link.";
+      message = "This verification link has expired. Please log in or register again to receive a fresh link.";
+      await prisma.verificationToken.delete({ where: { id: existingToken.id } }).catch(() => {});
     } else {
-      // Mark email as verified
-      await prisma.user.update({
+      // Fetch user to identify their specific role and clearance status
+      const user = await prisma.user.findUnique({
         where: { email: existingToken.email },
-        data: { emailVerified: new Date() },
+        select: { id: true, role: true, isApproved: true }
       });
 
-      // Delete token from database after successful verification
-      await prisma.verificationToken.delete({
-        where: { id: existingToken.id },
-      });
+      if (user) {
+        userRole = user.role as "STUDENT" | "EXECUTIVE" | "CLUB_ADMIN";
+        isApproved = Boolean(user.isApproved);
 
-      success = true;
-      message = "Your email has been successfully verified!";
+        // Mark email as verified
+        await prisma.user.update({
+          where: { email: existingToken.email },
+          data: { emailVerified: new Date() },
+        });
+
+        // Delete token from database after successful verification
+        await prisma.verificationToken.delete({
+          where: { id: existingToken.id },
+        });
+
+        success = true;
+        if (userRole === "EXECUTIVE") {
+          message = isApproved
+            ? "Your email has been verified! Your Core Team Executive clearance is approved. You can now log in via the Executive Portal."
+            : "Your email has been successfully verified! Your Executive registration has been dispatched for Supreme Admin clearance. You will receive an official notification once approved.";
+        } else if (userRole === "CLUB_ADMIN") {
+          message = "Administrative email verified! You may now sign in to the Supreme Admin Console.";
+        } else {
+          message = "Your email has been successfully verified! You may now access the Student Portal.";
+        }
+      } else {
+        message = "No registered account was found matching this verification token.";
+      }
     }
   }
 
+  // Dynamic Login URL & Label based on Role
+  const loginUrl = userRole === "EXECUTIVE" 
+    ? "/executive/login" 
+    : userRole === "CLUB_ADMIN" 
+      ? "/admin/login" 
+      : "/login";
+
+  const buttonLabel = userRole === "EXECUTIVE" 
+    ? "Proceed to Executive Portal" 
+    : userRole === "CLUB_ADMIN" 
+      ? "Proceed to Admin Console" 
+      : "Proceed to Student Portal";
+
   return (
-    <div className="max-w-md mx-auto mt-10 sm:mt-20 p-5 sm:p-8 clay-card text-center w-full">
+    <div className="max-w-md mx-auto mt-10 sm:mt-20 p-5 sm:p-8 clay-card text-center w-full shadow-xl">
       <div className="flex justify-center mb-5 sm:mb-6">
         {success ? (
-          <CheckCircle className="w-12 h-12 sm:w-16 sm:h-16 text-emerald-500" />
+          <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-inner border border-emerald-100">
+            {userRole === "EXECUTIVE" ? <Shield className="w-9 h-9" /> : <CheckCircle className="w-9 h-9" />}
+          </div>
         ) : (
-          <XCircle className="w-12 h-12 sm:w-16 sm:h-16 text-red-500" />
+          <div className="w-16 h-16 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center shadow-inner border border-red-100">
+            <XCircle className="w-9 h-9" />
+          </div>
         )}
       </div>
+
+      <div className="mb-3">
+        <span className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider inline-block ${
+          success ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+        }`}>
+          {success ? (userRole === "EXECUTIVE" ? "Executive Clearance" : "Email Verified") : "Verification Notice"}
+        </span>
+      </div>
+
       <h1 className="text-xl sm:text-2xl font-extrabold text-[#0F2547] mb-2 sm:mb-3">
-        {success ? "Email Verified!" : "Verification Failed"}
+        {success ? (userRole === "EXECUTIVE" ? "Identity Verified" : "Email Verified!") : "Verification Update"}
       </h1>
-      <p className="text-xs sm:text-sm text-slate-600 mb-6 sm:mb-8 font-medium">{message}</p>
+
+      <p className="text-xs sm:text-sm text-slate-600 mb-6 sm:mb-8 font-medium leading-relaxed px-2">
+        {message}
+      </p>
       
-      <Link href="/login" className="clay-btn-primary inline-block w-full sm:w-auto px-8 py-3 text-xs sm:text-sm font-bold uppercase tracking-wider">
-        Proceed to Login
-      </Link>
+      <div className="space-y-3">
+        <Link 
+          href={loginUrl} 
+          className="clay-btn-primary inline-flex items-center justify-center gap-2 w-full py-3.5 px-6 text-xs sm:text-sm font-bold uppercase tracking-wider shadow-md"
+        >
+          {buttonLabel} <ArrowRight className="w-4 h-4" />
+        </Link>
+
+        <div>
+          <Link 
+            href="/" 
+            className="text-xs font-semibold text-slate-500 hover:text-blue-600 transition-colors inline-block pt-2"
+          >
+            ← Return to Homepage
+          </Link>
+        </div>
+      </div>
     </div>
   );
 }

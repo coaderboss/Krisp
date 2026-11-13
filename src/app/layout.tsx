@@ -40,10 +40,10 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className="overflow-x-hidden w-full">
-      <body className={`${inter.variable} ${jakarta.variable} ${jetbrains.variable} antialiased pb-16 font-sans min-w-[320px] w-full overflow-x-hidden`}>
+      <body className={`${inter.variable} ${jakarta.variable} ${jetbrains.variable} antialiased font-sans min-w-[320px] w-full overflow-x-hidden`}>
         <Providers session={session}>
           <Navbar />
-          <main className="w-full max-w-7xl mx-auto px-3 sm:px-6 mt-4 sm:mt-8 overflow-x-clip">
+          <main className="w-full min-h-[calc(100vh-120px)] overflow-x-clip">
             {children}
           </main>
           {/* 🟢 FLOATING PUSH NOTIFICATION WIDGET (Only for authenticated users) */}

@@ -141,6 +141,7 @@ export async function markStudentAttendance(sessionId: string, payload: string) 
     await prisma.attendanceRecord.create({
       data: { sessionId, userId }
     });
+    revalidatePath("/dashboard");
     return { success: true, message: "Attendance Marked Successfully!" };
   } catch (error: any) {
     if (error.code === 'P2002') return { error: "Your attendance is already marked for this session." };

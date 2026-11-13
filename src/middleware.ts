@@ -106,6 +106,14 @@ export async function middleware(request: NextRequest) {
       loginUrl.searchParams.set('callbackUrl', path);
       return NextResponse.redirect(loginUrl);
     }
+    // 🟢 CRITICAL SECURITY ENFORCEMENT: Role Segregation & Zero Leakage
+    // Executives and Admins accessing /dashboard are automatically routed to their authorized portals
+    if (role === 'EXECUTIVE') {
+      return NextResponse.redirect(new URL('/executive/dashboard', request.url));
+    }
+    if (role === 'CLUB_ADMIN') {
+      return NextResponse.redirect(new URL('/admin/dashboard', request.url));
+    }
   }
 
   // B. Supreme Admin Console Protection (/admin)
