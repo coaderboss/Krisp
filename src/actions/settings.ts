@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import { transporter } from "@/lib/mail";
+import { sendPushNotification, broadcastToRole } from "@/lib/push";
 
 // 🟢 P1 SECURITY FIX: DB Guard for Regular Executives & Admin
 async function requireAdmin() {
@@ -39,13 +40,32 @@ async function requireSupremeAdmin() {
 export async function getAllFormsAdmin() {
   await requireAdmin();
   try {
-    const forms = await prisma.form.findMany({
-      include: {
-        questions: { orderBy: { orderIndex: 'asc' } }
-      },
-      orderBy: { createdAt: 'asc' }
+    const [forms, masterAppsCount] = await Promise.all([
+      prisma.form.findMany({
+        include: {
+          questions: { orderBy: { orderIndex: 'asc' } },
+          _count: {
+            select: { responses: true }
+          }
+        },
+        orderBy: { createdAt: 'asc' }
+      }),
+      prisma.application.count()
+    ]);
+
+    const formattedForms = forms.map(f => {
+      if (f.isMaster) {
+        return {
+          ...f,
+          _count: {
+            responses: (f._count?.responses || 0) + masterAppsCount
+          }
+        };
+      }
+      return f;
     });
-    return { success: true, data: forms };
+
+    return { success: true, data: formattedForms };
   } catch (error) {
     return { error: "Failed to fetch system forms." };
   }
@@ -127,10 +147,62 @@ export async function saveCompleteForm(formId: string, formMeta: any, fields: an
 
     revalidatePath("/dashboard");
     revalidatePath("/admin");
-    return { success: true, message: "Form Architecture Published Successfully!" };
+    return { success: true, message: "Form Architecture Published Successfully!", formId: targetForm.id };
   } catch (error) {
     console.error("Save Form Error:", error);
     return { error: "Database transaction failed while saving form." };
+  }
+}
+
+// 🟢 NEW SAFE TOGGLE: Updates Form visibility or vault access WITHOUT touching or deleting questions
+export async function toggleFormStatus(formId: string, updates: { isActive?: boolean; execVaultAccess?: boolean }) {
+  await requireSupremeAdmin();
+  try {
+    const updated = await prisma.form.update({
+      where: { id: formId },
+      data: {
+        ...(updates.isActive !== undefined && { isActive: updates.isActive }),
+        ...(updates.execVaultAccess !== undefined && { execVaultAccess: updates.execVaultAccess })
+      }
+    });
+
+    revalidatePath("/admin");
+    revalidatePath("/dashboard");
+    revalidatePath("/");
+
+    const statusMsg = updates.isActive !== undefined
+      ? (updates.isActive ? "Portal intake enabled (LIVE)" : "Portal intake disabled (HIDDEN)")
+      : (updates.execVaultAccess ? "Exec vault access granted" : "Exec vault access revoked");
+
+    return { success: true, data: updated, message: statusMsg };
+  } catch (error) {
+    console.error("Toggle Form Status Error:", error);
+    return { error: "Failed to update form status." };
+  }
+}
+
+// 🟢 NEW FORM DELETION: Safely deletes form and cascades with security guard on Master Form
+export async function deleteForm(formId: string) {
+  await requireSupremeAdmin();
+  try {
+    const target = await prisma.form.findUnique({ where: { id: formId } });
+    if (!target) {
+      return { error: "Target form not found." };
+    }
+    if (target.isMaster) {
+      return { error: "Security Guard: The Master Pipeline form cannot be deleted. Unplug it first or designate another form as master." };
+    }
+
+    await prisma.form.delete({ where: { id: formId } });
+
+    revalidatePath("/admin");
+    revalidatePath("/dashboard");
+    revalidatePath("/");
+
+    return { success: true, message: `Form "${target.title}" successfully deleted.` };
+  } catch (error) {
+    console.error("Delete Form Error:", error);
+    return { error: "Database error while deleting form." };
   }
 }
 
@@ -189,6 +261,13 @@ export async function updateExecutiveApproval(userId: string, isApproved: boolea
           </div>
         `,
       });
+
+      // 🟢 PUSH NOTIFICATION TRIGGER: Notify approved executive immediately
+      sendPushNotification(userId, {
+        title: "🛡️ Executive Clearance Approved!",
+        body: `Congratulations ${user.name}! Supreme Admin has granted your Core Team clearance. Tap to enter the Executive Console.`,
+        url: "/executive/dashboard"
+      }).catch(err => console.error("[Push] Executive clearance notification failed:", err));
     } else {
       await prisma.user.update({
         where: { id: userId },
@@ -211,6 +290,15 @@ export async function plugFormToWorkflow(formId: string) {
       prisma.form.updateMany({ data: { isMaster: false, formMode: "EVENT" } }),
       prisma.form.update({ where: { id: formId }, data: { isMaster: true, formMode: "QUEUE" } })
     ]);
+
+    // 🟢 PUSH NOTIFICATION TRIGGER: Broadcast to all students
+    const targetForm = await prisma.form.findUnique({ where: { id: formId }, select: { title: true } });
+    broadcastToRole("STUDENT", {
+      title: "📝 Master Registration Live!",
+      body: `'${targetForm?.title || "New Bulletin Form"}' is now live on the Student Portal. Submit your application today!`,
+      url: "/dashboard"
+    }).catch(err => console.error("[Push] Form plugged broadcast failed:", err));
+
     revalidatePath("/admin");
     revalidatePath("/dashboard");
     return { success: true, message: "Form successfully plugged into Presenter Pipeline!" };

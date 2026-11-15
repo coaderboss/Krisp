@@ -175,7 +175,7 @@ export async function submitStudentForm(formData: FormData) {
       } catch (uploadError: any) {
         console.error(`[Upload Error] Failed to upload ${value.name} to Google Drive:`, uploadError);
         return { 
-          error: `Failed to upload document '${value.name}' to Google Drive: ${uploadError.message || "Storage error"}. Please try again.` 
+          error: `Google Drive Upload Error: ${uploadError.message || "Failed to upload file to Google Drive. Please try again."}` 
         };
       }
     }

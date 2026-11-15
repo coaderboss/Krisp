@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { 
   getOrCreateCurrentSlot, 
   runAutoQueue, 
@@ -15,7 +15,7 @@ import {
   sendMassEmails,
   sendDirectEmail
 } from "@/actions/admin";
-import { submitReviewRequest } from "@/actions/requests";
+import { submitReviewRequest, getExecutiveGamificationAndAudit } from "@/actions/requests";
 import { 
   Video, 
   Send, 
@@ -57,6 +57,14 @@ import {
   PlusCircle,
   Trash2,
   UserCheck,
+  Trophy,
+  Award,
+  Crown,
+  Medal,
+  TrendingUp,
+  Compass,
+  ArrowRight,
+  Code2,
 } from "lucide-react";
 import SettingsTab from "@/components/admin/SettingsTab";
 import AttendancePortal from "@/components/admin/AttendancePortal";
@@ -81,6 +89,103 @@ export default function ExecutiveDashboard() {
   const [currentMonth, setCurrentMonth] = useState(today.getMonth());
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [selectedDay, setSelectedDay] = useState<number | null>(today.getDate());
+  
+  // --- EXECUTIVE GAMIFICATION & AUDIT TELEMETRY ---
+  const [execProfile, setExecProfile] = useState<{
+    id?: string;
+    name?: string;
+    email?: string;
+    department?: string | null;
+    rollNumber?: string | null;
+    credits: number;
+    approvedRequests: number;
+    rejectedRequests: number;
+    pendingRequests: number;
+    totalSubmitted: number;
+    rank: number;
+    totalExecutives: number;
+  }>({
+    credits: 0,
+    approvedRequests: 0,
+    rejectedRequests: 0,
+    pendingRequests: 0,
+    totalSubmitted: 0,
+    rank: 1,
+    totalExecutives: 1,
+    department: "",
+    name: ""
+  });
+  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [timeline, setTimeline] = useState<any[]>([]);
+  const [timelineFilter, setTimelineFilter] = useState<"ALL" | "PENDING" | "APPROVED" | "REJECTED">("ALL");
+  const [expandedPayloadIds, setExpandedPayloadIds] = useState<Record<string, boolean>>({});
+
+  const toggleExpandPayload = (id: string) => {
+    setExpandedPayloadIds(prev => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const filteredTimeline = useMemo(() => {
+    if (timelineFilter === "ALL") return timeline;
+    return timeline.filter(t => t.status === timelineFilter);
+  }, [timeline, timelineFilter]);
+
+  // --- HORIZONTAL ZIGZAG PATHWAY CONTROLS ---
+  const pathwayScrollRef = useRef<HTMLDivElement>(null);
+  const [selectedStationIndex, setSelectedStationIndex] = useState<number | null>(null);
+  const [isPathwayDragging, setIsPathwayDragging] = useState(false);
+  const [pathwayDragStartX, setPathwayDragStartX] = useState(0);
+  const [pathwayScrollLeftStart, setPathwayScrollLeftStart] = useState(0);
+
+  const scrollPathway = (direction: "left" | "right") => {
+    if (pathwayScrollRef.current) {
+      const scrollAmount = 260;
+      pathwayScrollRef.current.scrollBy({
+        left: direction === "left" ? -scrollAmount : scrollAmount,
+        behavior: "smooth"
+      });
+    }
+  };
+
+  const handlePathwayWheel = (e: React.WheelEvent) => {
+    if (pathwayScrollRef.current && e.deltaY !== 0) {
+      pathwayScrollRef.current.scrollLeft += e.deltaY * 0.9;
+    }
+  };
+
+  const handlePathwayMouseDown = (e: React.MouseEvent) => {
+    if (!pathwayScrollRef.current) return;
+    setIsPathwayDragging(true);
+    setPathwayDragStartX(e.pageX - pathwayScrollRef.current.offsetLeft);
+    setPathwayScrollLeftStart(pathwayScrollRef.current.scrollLeft);
+  };
+
+  const handlePathwayMouseLeaveOrUp = () => {
+    setIsPathwayDragging(false);
+  };
+
+  const handlePathwayMouseMove = (e: React.MouseEvent) => {
+    if (!isPathwayDragging || !pathwayScrollRef.current) return;
+    e.preventDefault();
+    const x = e.pageX - pathwayScrollRef.current.offsetLeft;
+    const walk = (x - pathwayDragStartX) * 1.3;
+    pathwayScrollRef.current.scrollLeft = pathwayScrollLeftStart - walk;
+  };
+
+  // Keyboard navigation for Telemetry Inspector
+  useEffect(() => {
+    if (selectedStationIndex === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedStationIndex(null);
+      if (e.key === "ArrowLeft") {
+        setSelectedStationIndex(prev => (prev !== null && prev > 0 ? prev - 1 : prev));
+      }
+      if (e.key === "ArrowRight") {
+        setSelectedStationIndex(prev => (prev !== null && prev < filteredTimeline.length - 1 ? prev + 1 : prev));
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedStationIndex, filteredTimeline.length]);
   
   // --- ATTENDANCE SECURITY STATES ---
   const [attendanceAccess, setAttendanceAccess] = useState<"LOCKED" | "PENDING" | "GRANTED">("LOCKED");
@@ -213,6 +318,18 @@ Executive Editorial Board • CyberKrisp`);
 
       const savedTemplate = localStorage.getItem("savedScreeningTemplate");
       if (savedTemplate) setScreeningTemplate(savedTemplate);
+
+      // 🟢 GAMIFICATION & AUDIT TELEMETRY
+      try {
+        const gRes = await getExecutiveGamificationAndAudit();
+        if (gRes.success && gRes.data) {
+          setExecProfile(gRes.data.profile);
+          setLeaderboard(gRes.data.leaderboard);
+          setTimeline(gRes.data.timeline);
+        }
+      } catch (err) {
+        console.error("Failed to load gamification telemetry:", err);
+      }
 
       const mediaRes = await getGlobalMedia();
       if (mediaRes.success && mediaRes.data) {
@@ -854,6 +971,748 @@ Executive Editorial Board • CyberKrisp`);
             </div>
 
           </div>
+
+        {/* ======================================================== */}
+        {/* 1.5. EXECUTIVE HONOR & GAMIFICATION DECK                 */}
+        {/* ======================================================== */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          
+          {/* LEFT: EXECUTIVE CREDIT VAULT & PERFORMANCE CARD (7 Cols) */}
+          <div className="lg:col-span-7 clay-card p-6 sm:p-7 rounded-[32px] border-2 border-white/95 shadow-sm flex flex-col justify-between relative overflow-hidden bg-gradient-to-br from-white via-slate-50/40 to-blue-50/20">
+            <div>
+              {/* Top Header & Dynamic Tier Badge */}
+              <div className="flex items-center justify-between gap-3 mb-5">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-amber-600 text-white flex items-center justify-center shadow-lg shadow-orange-500/25 border-2 border-white/80 shrink-0">
+                    <Award className="w-6 h-6 animate-pulse" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">Executive Clearance</span>
+                    <h3 className="text-base sm:text-lg font-black text-[#0F2547]">Operational Credits Vault</h3>
+                  </div>
+                </div>
+
+                {/* Tier Badge with Animated Shimmer */}
+                <div className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-100 via-yellow-100 to-amber-200 border border-amber-300 text-amber-950 shadow-xs">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600 animate-spin-slow" />
+                  <span className="text-[10px] font-black uppercase tracking-wider">
+                    {execProfile.credits >= 150 ? "Grand Marshal" : execProfile.credits >= 80 ? "Vanguard Lead" : execProfile.credits >= 30 ? "Club Sentinel" : "Operational Operative"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Central Credit Spotlight & Clearance Rate */}
+              <div className="clay-inset p-5 sm:p-6 rounded-3xl border border-slate-200/80 mb-5 bg-white/80">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">Verified Operational Balance</span>
+                    <div className="flex items-baseline gap-2.5 mt-1.5">
+                      <span className="text-4xl sm:text-5xl font-black text-[#0F2547] tracking-tight bg-gradient-to-r from-[#0F2547] via-blue-900 to-indigo-900 bg-clip-text text-transparent">
+                        {execProfile.credits}
+                      </span>
+                      <span className="text-base font-extrabold text-blue-600">Credits</span>
+                      <span className="text-xs font-bold text-slate-400">(+{execProfile.credits * 10} XP Telemetry)</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 self-start sm:self-center">
+                    <div className="px-4 py-2.5 rounded-2xl bg-emerald-50/90 border border-emerald-200 text-emerald-800 text-right shadow-xs">
+                      <span className="text-[9px] font-black uppercase tracking-widest block text-emerald-600">Clearance Win-Rate</span>
+                      <span className="text-base font-black flex items-center justify-end gap-1 text-emerald-700">
+                        <TrendingUp className="w-4 h-4 text-emerald-600" />
+                        {execProfile.approvedRequests + execProfile.rejectedRequests > 0 
+                          ? `${Math.round((execProfile.approvedRequests / (execProfile.approvedRequests + execProfile.rejectedRequests)) * 100)}%` 
+                          : "100%"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Milestone Progression Bar with Level Nodes */}
+                <div className="mt-5 pt-3.5 border-t border-slate-200/60">
+                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 mb-2">
+                    <span className="flex items-center gap-1">
+                      <Zap className="w-3 h-3 text-amber-500" />
+                      Milestone Level Track
+                    </span>
+                    <span className="font-black text-[#0F2547]">
+                      {execProfile.credits} / {execProfile.credits >= 150 ? "300" : execProfile.credits >= 80 ? "150" : execProfile.credits >= 30 ? "80" : "30"} Credits
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-slate-200/90 overflow-hidden relative shadow-inner">
+                    <div 
+                      className="h-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 rounded-full transition-all duration-700 relative"
+                      style={{ 
+                        width: `${Math.min(100, Math.max(8, (execProfile.credits / (execProfile.credits >= 150 ? 300 : execProfile.credits >= 80 ? 150 : execProfile.credits >= 30 ? 80 : 30)) * 100))}%` 
+                      }}
+                    >
+                      <div className="absolute inset-0 bg-white/20 animate-pulse" />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[9px] font-extrabold text-slate-400 mt-1.5 px-0.5">
+                    <span>Operative (0)</span>
+                    <span>Sentinel (30)</span>
+                    <span>Vanguard (80)</span>
+                    <span>Marshal (150+)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom 3-Stat Inset Pod Grid */}
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/90 text-center shadow-xs">
+                <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block">Approved</span>
+                <span className="text-xl font-black text-emerald-950 mt-0.5 block">{execProfile.approvedRequests}</span>
+                <span className="text-[9px] font-bold text-emerald-600">+15 cr each</span>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/90 text-center shadow-xs">
+                <span className="text-[9px] font-black uppercase tracking-wider text-amber-700 block">In Review</span>
+                <span className="text-xl font-black text-amber-950 mt-0.5 block">{execProfile.pendingRequests}</span>
+                <span className="text-[9px] font-bold text-amber-600">Admin Queue</span>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-center shadow-xs">
+                <span className="text-[9px] font-black uppercase tracking-wider text-slate-600 block">Total Dispatched</span>
+                <span className="text-xl font-black text-slate-800 mt-0.5 block">{execProfile.totalSubmitted}</span>
+                <span className="text-[9px] font-bold text-slate-400">Operations</span>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT: TOP 3 EXECUTIVE 3D PODIUM LEADERBOARD (5 Cols) */}
+          <div className="lg:col-span-5 clay-card p-6 sm:p-7 rounded-[32px] border-2 border-white/95 shadow-sm flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-yellow-400 to-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/25 shrink-0 border border-white">
+                    <Trophy className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">Honor Roll</span>
+                    <h3 className="text-base font-black text-[#0F2547]">Top 3 Podium</h3>
+                  </div>
+                </div>
+
+                <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full shadow-xs">
+                  Standing: <strong className="text-[#0F2547]">#{execProfile.rank}</strong> of {execProfile.totalExecutives}
+                </span>
+              </div>
+
+              <p className="text-xs text-slate-500 font-medium mb-5">
+                Official podium ranked by verified contributions and approved operations.
+              </p>
+
+              {/* 3D Visual Podium Layout (2nd - 1st - 3rd) */}
+              <div className="grid grid-cols-3 gap-2 sm:gap-3 items-end pt-4 pb-2">
+                {/* 2ND PLACE (SILVER - LEFT) */}
+                {(() => {
+                  const item = leaderboard.find(x => x.rank === 2) || leaderboard[1];
+                  return (
+                    <div className="flex flex-col items-center text-center">
+                      {/* Avatar / Medal */}
+                      <div className="mb-2 relative">
+                        {item?.isCurrentUser && (
+                          <span className="absolute -top-3 left-1/2 -translate-x-1/2 text-[8px] font-black uppercase px-1.5 py-0.2 rounded-full bg-blue-600 text-white shadow-xs z-10 whitespace-nowrap">
+                            ★ YOU
+                          </span>
+                        )}
+                        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 shadow-md flex items-center justify-center font-black text-base border-2 border-white">
+                          🥈
+                        </div>
+                      </div>
+                      <h4 className="text-[11px] font-black text-[#0F2547] truncate max-w-[85px]">{item?.name || "Vacant"}</h4>
+                      <span className="text-[9px] font-extrabold text-blue-600 block mt-0.5">{item?.credits ?? 0} Cr</span>
+                      {/* Pedestal Base */}
+                      <div className="w-full h-24 sm:h-28 mt-2 rounded-t-2xl bg-gradient-to-t from-slate-300/80 via-slate-100 to-white/90 border-t-4 border-slate-400 shadow-inner flex flex-col justify-end pb-3 text-center">
+                        <span className="text-2xl font-black text-slate-300">2ND</span>
+                        <span className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Silver</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 1ST PLACE (GOLD CHAMPION - CENTER - TALLEST) */}
+                {(() => {
+                  const item = leaderboard.find(x => x.rank === 1) || leaderboard[0];
+                  return (
+                    <div className="flex flex-col items-center text-center -translate-y-2">
+                      {/* Crown & Medal */}
+                      <div className="mb-2 relative">
+                        <Crown className="w-5 h-5 text-amber-500 absolute -top-4 left-1/2 -translate-x-1/2 animate-bounce" />
+                        {item?.isCurrentUser && (
+                          <span className="absolute -top-6 left-1/2 -translate-x-1/2 text-[8px] font-black uppercase px-2 py-0.2 rounded-full bg-blue-600 text-white shadow-md z-10 whitespace-nowrap">
+                            ★ YOU
+                          </span>
+                        )}
+                        <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-500 text-white shadow-lg shadow-amber-500/30 flex items-center justify-center font-black text-xl border-2 border-white animate-pulse">
+                          🥇
+                        </div>
+                      </div>
+                      <h4 className="text-xs font-black text-[#0F2547] truncate max-w-[95px]">{item?.name || "Vacant"}</h4>
+                      <span className="text-[10px] font-extrabold text-amber-700 block mt-0.5">{item?.credits ?? 0} Cr</span>
+                      {/* Pedestal Base */}
+                      <div className="w-full h-32 sm:h-36 mt-2 rounded-t-2xl bg-gradient-to-t from-amber-300/80 via-yellow-100 to-amber-50 border-t-4 border-amber-400 shadow-xl shadow-amber-500/20 flex flex-col justify-end pb-4 text-center ring-2 ring-amber-300/40">
+                        <span className="text-3xl font-black text-amber-400">1ST</span>
+                        <span className="text-[8px] font-black uppercase text-amber-700 tracking-wider">Champion</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 3RD PLACE (BRONZE - RIGHT) */}
+                {(() => {
+                  const item = leaderboard.find(x => x.rank === 3) || leaderboard[2];
+                  return (
+                    <div className="flex flex-col items-center text-center">
+                      {/* Avatar / Medal */}
+                      <div className="mb-2 relative">
+                        {item?.isCurrentUser && (
+                          <span className="absolute -top-3 left-1/2 -translate-x-1/2 text-[8px] font-black uppercase px-1.5 py-0.2 rounded-full bg-blue-600 text-white shadow-xs z-10 whitespace-nowrap">
+                            ★ YOU
+                          </span>
+                        )}
+                        <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-700 to-orange-800 text-white shadow-md flex items-center justify-center font-black text-sm border-2 border-white">
+                          🥉
+                        </div>
+                      </div>
+                      <h4 className="text-[11px] font-black text-[#0F2547] truncate max-w-[85px]">{item?.name || "Vacant"}</h4>
+                      <span className="text-[9px] font-extrabold text-amber-800 block mt-0.5">{item?.credits ?? 0} Cr</span>
+                      {/* Pedestal Base */}
+                      <div className="w-full h-20 sm:h-22 mt-2 rounded-t-2xl bg-gradient-to-t from-orange-200/60 via-amber-100/50 to-white border-t-4 border-amber-600/40 shadow-inner flex flex-col justify-end pb-2 text-center">
+                        <span className="text-xl font-black text-amber-600/50">3RD</span>
+                        <span className="text-[8px] font-black uppercase text-amber-800 tracking-wider">Bronze</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Bottom Motivation Banner */}
+            <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-[11px] font-bold text-slate-500">
+              <span>Your Standing: <strong className="text-[#0F2547]">#{execProfile.rank}</strong></span>
+              <span className="text-blue-600 font-black">+15 Cr per approved operation</span>
+            </div>
+          </div>
+
+        </div>
+
+        {/* ======================================================== */}
+        {/* 1.8. HORIZONTAL ZIGZAG PATHWAY & ANIMATED LASER BEAM     */}
+        {/* ======================================================== */}
+        <div className="clay-card p-6 sm:p-7 rounded-[32px] border-2 border-white/95 shadow-sm space-y-6 overflow-hidden">
+          
+          {/* Header & Filter / Navigation Row */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200/70">
+            <div>
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center border border-white shadow-md shadow-blue-500/20 shrink-0">
+                  <Compass className="w-5 h-5 animate-spin-slow" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-[#0F2547]">
+                    Operational Expedition &amp; Activity Pathway
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    Horizontal zigzag expedition trail of your operational dispatches and review milestones.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Controls: Filters & Pathway Scroll Buttons */}
+            <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+              {/* Filter Chips */}
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-2xl border border-slate-200 overflow-x-auto">
+                <button
+                  onClick={() => setTimelineFilter("ALL")}
+                  className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer ${
+                    timelineFilter === "ALL" ? "bg-white text-[#0F2547] shadow-xs" : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  All ({timeline.length})
+                </button>
+                <button
+                  onClick={() => setTimelineFilter("APPROVED")}
+                  className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center gap-1 ${
+                    timelineFilter === "APPROVED" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-500 hover:text-emerald-700"
+                  }`}
+                >
+                  <Check className="w-3 h-3" />
+                  Approved ({timeline.filter(t => t.status === "APPROVED").length})
+                </button>
+                <button
+                  onClick={() => setTimelineFilter("PENDING")}
+                  className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center gap-1 ${
+                    timelineFilter === "PENDING" ? "bg-amber-500 text-white shadow-xs" : "text-slate-500 hover:text-amber-700"
+                  }`}
+                >
+                  <Clock className="w-3 h-3" />
+                  Pending ({timeline.filter(t => t.status === "PENDING").length})
+                </button>
+                <button
+                  onClick={() => setTimelineFilter("REJECTED")}
+                  className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center gap-1 ${
+                    timelineFilter === "REJECTED" ? "bg-red-500 text-white shadow-xs" : "text-slate-500 hover:text-red-700"
+                  }`}
+                >
+                  <X className="w-3 h-3" />
+                  Rejected ({timeline.filter(t => t.status === "REJECTED").length})
+                </button>
+              </div>
+
+              {/* Pathway Scroll Navigation Buttons */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => scrollPathway("left")}
+                  className="clay-btn p-2 rounded-xl text-slate-700 hover:text-blue-600 transition-colors shadow-xs cursor-pointer"
+                  title="Scroll Pathway Left"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => scrollPathway("right")}
+                  className="clay-btn p-2 rounded-xl text-slate-700 hover:text-blue-600 transition-colors shadow-xs cursor-pointer"
+                  title="Scroll Pathway Right"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Horizontal Zigzag Trail View */}
+          {filteredTimeline.length > 0 ? (
+            <div 
+              ref={pathwayScrollRef}
+              onWheel={handlePathwayWheel}
+              onMouseDown={handlePathwayMouseDown}
+              onMouseLeave={handlePathwayMouseLeaveOrUp}
+              onMouseUp={handlePathwayMouseLeaveOrUp}
+              onMouseMove={handlePathwayMouseMove}
+              className={`overflow-x-auto overflow-y-hidden py-3 px-3 sm:px-6 relative custom-scrollbar select-none rounded-3xl bg-gradient-to-b from-slate-50/70 via-white to-blue-50/30 border border-slate-200/80 shadow-inner ${
+                isPathwayDragging ? "cursor-grabbing" : "cursor-grab"
+              }`}
+            >
+              {(() => {
+                const STATION_PITCH = 250;
+                const START_OFFSET = 50;
+                const stageWidth = Math.max(860, START_OFFSET + filteredTimeline.length * STATION_PITCH + 80);
+                const points = filteredTimeline.map((_, i) => ({
+                  x: START_OFFSET + i * STATION_PITCH + STATION_PITCH / 2,
+                  y: i % 2 === 0 ? 140 : 200
+                }));
+
+                let d = "";
+                if (points.length === 1) {
+                  d = `M ${Math.max(0, points[0].x - 120)} ${points[0].y} L ${points[0].x + 120} ${points[0].y}`;
+                } else if (points.length > 1) {
+                  d = `M ${Math.max(0, points[0].x - 60)} ${points[0].y} L ${points[0].x} ${points[0].y}`;
+                  for (let i = 1; i < points.length; i++) {
+                    const prev = points[i - 1];
+                    const curr = points[i];
+                    const cx = (prev.x + curr.x) / 2;
+                    d += ` C ${cx} ${prev.y}, ${cx} ${curr.y}, ${curr.x} ${curr.y}`;
+                  }
+                  d += ` L ${points[points.length - 1].x + 60} ${points[points.length - 1].y}`;
+                }
+
+                return (
+                  <div 
+                    className="relative h-[340px]"
+                    style={{ width: stageWidth }}
+                  >
+                    {/* SVG ANIMATED LASER BEAM PIPELINE */}
+                    <svg className="absolute inset-0 pointer-events-none w-full h-full" style={{ zIndex: 1 }}>
+                      <defs>
+                        <linearGradient id="pathwayLaserBeam" x1="0%" y1="0%" x2="100%" y2="0%">
+                          <stop offset="0%" stopColor="#3b82f6" />
+                          <stop offset="35%" stopColor="#6366f1" />
+                          <stop offset="70%" stopColor="#8b5cf6" />
+                          <stop offset="100%" stopColor="#06b6d4" />
+                        </linearGradient>
+                        <filter id="laserGlowEffect" x="-20%" y="-20%" width="140%" height="140%">
+                          <feGaussianBlur stdDeviation="3.5" result="blur" />
+                          <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                        </filter>
+                      </defs>
+
+                      {/* Base Guide Track */}
+                      <path 
+                        d={d} 
+                        fill="none" 
+                        stroke="#cbd5e1" 
+                        strokeWidth="3" 
+                        strokeDasharray="6 6" 
+                        strokeLinecap="round"
+                        opacity="0.55" 
+                      />
+
+                      {/* Outer Glow Halo */}
+                      <path 
+                        d={d} 
+                        fill="none" 
+                        stroke="#60a5fa" 
+                        strokeWidth="6" 
+                        strokeLinecap="round"
+                        opacity="0.25" 
+                        filter="url(#laserGlowEffect)" 
+                      />
+
+                      {/* Animated Glowing Laser Conduit (Framer Motion strokeDashoffset) */}
+                      <motion.path 
+                        d={d} 
+                        fill="none" 
+                        stroke="url(#pathwayLaserBeam)" 
+                        strokeWidth="3.5" 
+                        strokeLinecap="round"
+                        strokeDasharray="14 10"
+                        animate={{ strokeDashoffset: [0, -96] }}
+                        transition={{ repeat: Infinity, duration: 2.2, ease: "linear" }}
+                        filter="url(#laserGlowEffect)" 
+                      />
+
+                      {/* Dynamic Travelling Energy Comet Orb */}
+                      {points.length > 1 && (
+                        <g>
+                          <circle r="5" fill="#38bdf8" filter="url(#laserGlowEffect)">
+                            <animateMotion path={d} dur="5s" repeatCount="indefinite" />
+                          </circle>
+                          <circle r="2.5" fill="#ffffff">
+                            <animateMotion path={d} dur="5s" repeatCount="indefinite" />
+                          </circle>
+                        </g>
+                      )}
+                    </svg>
+
+                    {/* STATIONS ALONG THE ZIGZAG TRAIL (FRAMER MOTION SCROLL REVEAL) */}
+                    {filteredTimeline.map((item, index) => {
+                      const isEven = index % 2 === 0;
+                      const isApproved = item.status === "APPROVED";
+                      const isPending = item.status === "PENDING";
+                      const isRejected = item.status === "REJECTED";
+
+                      let actionLabel = item.actionType;
+                      let actionDesc = "Operational review request dispatched.";
+                      let parsedPayload: any = null;
+
+                      try {
+                        parsedPayload = typeof item.payload === "string" ? JSON.parse(item.payload) : item.payload;
+                      } catch (e) {}
+
+                      if (item.actionType === "UPDATE_FORM") {
+                        actionLabel = "Form Engine Architecture";
+                        actionDesc = parsedPayload?.title 
+                          ? `Questions updated for "${parsedPayload.title}".` 
+                          : "Form questions and settings reconfigured.";
+                      } else if (item.actionType === "ATTENDANCE_ACCESS") {
+                        actionLabel = "Attendance Terminal Clearance";
+                        actionDesc = parsedPayload?.note || "Cryptographic QR scanner unlock requested.";
+                      } else if (item.actionType === "PUBLISH_SLOT") {
+                        actionLabel = "Weekly Broadcast Slot Release";
+                        actionDesc = "Presenter roster submitted for official broadcast.";
+                      } else if (item.actionType === "UPDATE_MAIL_TEMPLATE") {
+                        actionLabel = "Broadcast Email Template";
+                        actionDesc = "Automated outreach template modified.";
+                      }
+
+                      const itemDate = new Date(item.createdAt);
+
+                      const stalkGradient = isApproved
+                        ? (isEven ? "from-blue-300 to-emerald-400" : "from-emerald-400 to-blue-300")
+                        : isPending
+                        ? (isEven ? "from-blue-300 to-amber-400" : "from-amber-400 to-blue-300")
+                        : (isEven ? "from-blue-300 to-rose-400" : "from-rose-400 to-blue-300");
+
+                      return (
+                        <motion.div 
+                          key={item.id} 
+                          initial={{ opacity: 0, y: isEven ? -26 : 26, scale: 0.9 }}
+                          whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                          viewport={{ once: false, amount: 0.3 }}
+                          transition={{ 
+                            type: "spring", 
+                            stiffness: 280, 
+                            damping: 22,
+                            delay: Math.min((index % 5) * 0.05, 0.25)
+                          }}
+                          className="absolute top-0 h-full flex flex-col items-center select-none"
+                          style={{
+                            left: START_OFFSET + index * STATION_PITCH,
+                            width: STATION_PITCH,
+                            zIndex: 10
+                          }}
+                        >
+                          {/* 1. COMPACT SOFT CLAY CARD (Top for Even, Bottom for Odd) */}
+                          <motion.div 
+                            onClick={() => setSelectedStationIndex(index)}
+                            whileHover={{ y: isEven ? -2 : 2, scale: 1.02 }}
+                            whileTap={{ scale: 0.98 }}
+                            className={`absolute w-[220px] bg-white/95 backdrop-blur-md p-3 rounded-2xl border border-white shadow-[0_6px_18px_rgba(15,37,71,0.06),0_1px_3px_rgba(15,37,71,0.04)] hover:shadow-[0_10px_24px_rgba(59,130,246,0.18)] transition-all cursor-pointer group overflow-hidden ${
+                              isEven ? "top-[10px]" : "top-[228px]"
+                            }`}
+                          >
+                            {/* Card Accent Top Line */}
+                            <div className={`absolute top-0 inset-x-0 h-1 ${
+                              isApproved ? "bg-gradient-to-r from-emerald-400 to-teal-500" :
+                              isPending ? "bg-gradient-to-r from-amber-400 to-orange-400" :
+                              "bg-gradient-to-r from-rose-400 to-red-500"
+                            }`} />
+
+                            {/* Card Header: Waypoint & Date */}
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100/80">
+                                WP #{String(index + 1).padStart(2, "0")}
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-400">
+                                {itemDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                              </span>
+                            </div>
+
+                            {/* Action Title */}
+                            <h4 className="text-xs font-black text-[#0F2547] leading-snug group-hover:text-blue-600 transition-colors truncate">
+                              {actionLabel}
+                            </h4>
+
+                            {/* Short Description */}
+                            <p className="text-[10.5px] text-slate-500 font-medium truncate mt-0.5 leading-tight">
+                              {actionDesc}
+                            </p>
+
+                            {/* Reward Pill & Inspect Link */}
+                            <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1">
+                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
+                                isApproved ? "bg-emerald-50 text-emerald-800 border border-emerald-200/60" :
+                                isPending ? "bg-amber-50 text-amber-800 border border-amber-200/60" :
+                                "bg-rose-50 text-rose-800 border border-rose-200/60"
+                              }`}>
+                                {isApproved ? "+15 Cr 💎" : isPending ? "Pending ⏳" : "Rejected"}
+                              </span>
+
+                              <span className="text-[10px] font-bold text-blue-600 flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                                <span>Inspect</span>
+                                <ArrowRight className="w-2.5 h-2.5" />
+                              </span>
+                            </div>
+                          </motion.div>
+
+                          {/* 2. GLOWING CONNECTOR STALK */}
+                          <div 
+                            className={`absolute left-1/2 -translate-x-1/2 w-[2px] bg-gradient-to-b ${stalkGradient} z-10 ${
+                              isEven ? "top-[112px] h-[10px]" : "top-[218px] h-[10px]"
+                            }`}
+                            style={{
+                              boxShadow: isApproved 
+                                ? "0 0 6px rgba(16, 185, 129, 0.5)" 
+                                : isPending 
+                                ? "0 0 6px rgba(245, 158, 11, 0.5)" 
+                                : "0 0 6px rgba(239, 68, 68, 0.5)"
+                            }}
+                          />
+
+                          {/* 3. WAYPOINT NODE ORB (CENTERED ON THE LASER BEAM) */}
+                          <motion.div 
+                            onClick={() => setSelectedStationIndex(index)}
+                            whileHover={{ scale: 1.18 }}
+                            whileTap={{ scale: 0.92 }}
+                            className={`absolute w-9 h-9 rounded-xl flex items-center justify-center font-black text-white shadow-md cursor-pointer z-20 border-2 border-white transition-all ${
+                              isEven ? "top-[122px]" : "top-[182px]"
+                            } ${
+                              isApproved 
+                                ? "bg-gradient-to-br from-emerald-400 to-emerald-600 shadow-emerald-500/30 ring-4 ring-emerald-100/80" 
+                                : isPending 
+                                ? "bg-gradient-to-br from-amber-400 to-amber-600 shadow-amber-500/30 ring-4 ring-amber-100/80 animate-pulse" 
+                                : "bg-gradient-to-br from-rose-400 to-rose-600 shadow-rose-500/30 ring-4 ring-rose-100/80"
+                            }`}
+                            title={`Inspect Waypoint #${index + 1}`}
+                          >
+                            {isApproved ? (
+                              <CheckCircle2 className="w-4 h-4 text-white" />
+                            ) : isPending ? (
+                              <Clock className="w-4 h-4 text-white" />
+                            ) : (
+                              <X className="w-4 h-4 text-white" />
+                            )}
+                          </motion.div>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <div className="text-center py-16 clay-inset rounded-3xl border border-slate-200/80 p-8 space-y-3">
+              <Compass className="w-12 h-12 text-blue-500 mx-auto opacity-50 animate-pulse" />
+              <h4 className="text-base font-extrabold text-[#0F2547]">No operations found along this pathway</h4>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Submit form adjustments, attendance clearance, or broadcast releases from the sub-tabs to start lighting up stations along your operational expedition.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* ======================================================== */}
+        {/* 1.9. TELEMETRY INSPECTOR MODAL WITH NEXT/PREV CONTROLS  */}
+        {/* ======================================================== */}
+        {selectedStationIndex !== null && filteredTimeline[selectedStationIndex] && (() => {
+          const item = filteredTimeline[selectedStationIndex];
+          const hasPrev = selectedStationIndex > 0;
+          const hasNext = selectedStationIndex < filteredTimeline.length - 1;
+
+          let parsedPayload: any = null;
+          try {
+            parsedPayload = typeof item.payload === "string" ? JSON.parse(item.payload) : item.payload;
+          } catch (e) {}
+
+          const itemDate = new Date(item.createdAt);
+          const isApproved = item.status === "APPROVED";
+          const isPending = item.status === "PENDING";
+
+          return (
+            <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/75 backdrop-blur-md p-4 animate-in fade-in zoom-in-95">
+              <div className="bg-white rounded-[32px] w-full max-w-2xl max-h-[90vh] flex flex-col clay-card shadow-2xl border-2 border-white/95 overflow-hidden">
+                
+                {/* Header with Navigation and Station Indicator */}
+                <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between gap-3 bg-gradient-to-r from-slate-50 via-white to-blue-50/30">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-[10px] font-black uppercase text-blue-700 bg-blue-100/90 px-2.5 py-0.5 rounded-full border border-blue-200">
+                        Station #{selectedStationIndex + 1} of {filteredTimeline.length}
+                      </span>
+                      <span className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                        isApproved ? "bg-emerald-100 text-emerald-800" : isPending ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"
+                      }`}>
+                        {item.status}
+                      </span>
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-black text-[#0F2547] truncate">
+                      {item.actionType === "UPDATE_FORM" 
+                        ? "Form Engine Architecture" 
+                        : item.actionType === "ATTENDANCE_ACCESS" 
+                        ? "Attendance Terminal Clearance" 
+                        : item.actionType}
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium">
+                      Dispatched on {itemDate.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })} at {itemDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  </div>
+
+                  {/* Header Nav Buttons */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => setSelectedStationIndex(prev => (prev !== null && prev > 0 ? prev - 1 : prev))}
+                      disabled={!hasPrev}
+                      className="clay-btn p-2 rounded-xl text-slate-700 hover:text-blue-600 disabled:opacity-30 disabled:cursor-not-allowed shadow-xs cursor-pointer"
+                      title="Previous Station (Left Arrow)"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setSelectedStationIndex(prev => (prev !== null && prev < filteredTimeline.length - 1 ? prev + 1 : prev))}
+                      disabled={!hasNext}
+                      className="clay-btn p-2 rounded-xl text-slate-700 hover:text-blue-600 disabled:opacity-30 disabled:cursor-not-allowed shadow-xs cursor-pointer"
+                      title="Next Station (Right Arrow)"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setSelectedStationIndex(null)}
+                      className="w-9 h-9 bg-slate-100 hover:bg-red-100 hover:text-red-600 rounded-xl font-bold flex items-center justify-center transition-colors ml-1 cursor-pointer"
+                      title="Close (Esc)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+
+                {/* Body Details */}
+                <div className="p-6 overflow-y-auto space-y-4 bg-slate-50/40 flex-1 custom-scrollbar">
+                  
+                  {/* Status Banner */}
+                  <div className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
+                    isApproved 
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-900" 
+                      : isPending 
+                      ? "bg-amber-50 border-amber-200 text-amber-900" 
+                      : "bg-red-50 border-red-200 text-red-900"
+                  }`}>
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-white ${
+                        isApproved ? "bg-emerald-600" : isPending ? "bg-amber-600" : "bg-red-600"
+                      }`}>
+                        {isApproved ? <Check className="w-4 h-4" /> : isPending ? <Clock className="w-4 h-4" /> : <X className="w-4 h-4" />}
+                      </div>
+                      <div>
+                        <span className="text-xs font-black block">
+                          {isApproved ? "Review Approved & Applied to Production" : isPending ? "Queued for Supreme Admin Authorization" : "Closed / Denied by Administration"}
+                        </span>
+                        <span className="text-[11px] font-medium opacity-80">
+                          {isApproved ? "+15 Executive Credits awarded to your balance" : "Status automatically updates upon admin action"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <span className="text-xs font-black px-3 py-1 rounded-full bg-white/80 border border-current shadow-xs">
+                      {isApproved ? "+15 CR 💎" : isPending ? "PENDING ⏳" : "0 CR"}
+                    </span>
+                  </div>
+
+                  {/* Dispatched Configuration Payload Code Box */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
+                        <Code2 className="w-4 h-4 text-blue-600" />
+                        Dispatched JSON Telemetry
+                      </span>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(JSON.stringify(parsedPayload, null, 2));
+                          notify("Configuration JSON copied to clipboard!", "success");
+                        }}
+                        className="clay-btn px-2.5 py-1 text-[10px] font-black uppercase text-slate-600 hover:text-blue-600 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy JSON</span>
+                      </button>
+                    </div>
+
+                    <pre className="p-4 rounded-2xl bg-slate-950 text-emerald-400 font-mono text-xs overflow-x-auto max-h-64 border border-slate-800 shadow-inner custom-scrollbar">
+                      {JSON.stringify(parsedPayload, null, 2)}
+                    </pre>
+                  </div>
+
+                </div>
+
+                {/* Footer Controls */}
+                <div className="p-4 bg-white border-t border-slate-100 flex items-center justify-between gap-3">
+                  <button
+                    onClick={() => setSelectedStationIndex(prev => (prev !== null && prev > 0 ? prev - 1 : prev))}
+                    disabled={!hasPrev}
+                    className="clay-btn px-4 py-2 text-xs font-bold text-slate-700 hover:text-blue-600 flex items-center gap-1.5 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Previous Station</span>
+                  </button>
+
+                  <span className="text-[10px] text-slate-400 font-bold hidden sm:inline">
+                    Use ← and → keyboard keys to browse expedition stations
+                  </span>
+
+                  <button
+                    onClick={() => setSelectedStationIndex(prev => (prev !== null && prev < filteredTimeline.length - 1 ? prev + 1 : prev))}
+                    disabled={!hasNext}
+                    className="clay-btn px-4 py-2 text-xs font-bold text-slate-700 hover:text-blue-600 flex items-center gap-1.5 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <span>Next Station</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ======================================================== */}
         {/* 2. DUAL OPERATIONAL DECK: CALENDAR MATRIX & ATTENDANCE   */}
@@ -2128,7 +2987,7 @@ Executive Editorial Board • CyberKrisp`);
           {/* ------------------------------------------------------ */}
           {activeTab === "SETTINGS" && (
             <div className="w-full animate-in fade-in duration-300 pb-12">
-              <SettingsTab />
+              <SettingsTab isAdmin={false} />
             </div>
           )}
 

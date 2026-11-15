@@ -47,7 +47,14 @@ export default function PushSubscriber() {
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
-        alert("Please allow notification permissions in your browser settings to get alerts.");
+        alert("Please allow notification permissions in your browser settings to receive real-time alerts.");
+        setLoading(false);
+        return;
+      }
+
+      const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapidPublicKey) {
+        alert("Notification Service Notice: Public VAPID key is not configured in the environment.");
         setLoading(false);
         return;
       }
@@ -56,7 +63,7 @@ export default function PushSubscriber() {
       
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!)
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
       });
 
       const response = await fetch("/api/push/subscribe", {
@@ -69,11 +76,25 @@ export default function PushSubscriber() {
         setIsSubscribed(true);
       } else {
         const errData = await response.json();
-        alert(`Failed to save subscription securely. Reason: ${errData.error || "Unknown"}`);
+        alert(`Failed to save subscription securely. Reason: ${errData.error || "Unknown server response."}`);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("[Push] Subscription failed:", error);
-      alert("Network error or VAPID key missing. Make sure .env variables are loaded.");
+      const isBrave = typeof navigator !== "undefined" && ((navigator as any).brave !== undefined);
+      const errorMsg = error?.message || String(error);
+
+      if (isBrave || errorMsg.includes("push service error") || error?.name === "AbortError") {
+        alert(
+          "Push Service Notice (Brave / Privacy Browser):\n\n" +
+          "Your browser is blocking Google Push Messaging (FCM) by default.\n" +
+          "To enable notifications in Brave:\n" +
+          "1. Open brave://settings/privacy in a new tab\n" +
+          "2. Toggle ON 'Use Google services for push messaging'\n" +
+          "3. Relaunch Brave and click Allow Notifications again."
+        );
+      } else {
+        alert(`Unable to register push notifications: ${errorMsg}`);
+      }
     }
     setLoading(false);
   };

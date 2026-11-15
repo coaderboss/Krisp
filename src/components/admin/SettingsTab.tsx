@@ -9,8 +9,9 @@ import {
   ListOrdered, Heading, AlertTriangle, ArrowUp, ArrowDown, MonitorPlay, Camera, Link as LinkIcon,
   PlugZap, Plug, Palette, RotateCcw, Bell
 } from "lucide-react";
-import { getAllFormsAdmin, saveCompleteForm, plugFormToWorkflow, unplugFormFromWorkflow } from "@/actions/settings";
+import { getAllFormsAdmin, saveCompleteForm, toggleFormStatus, deleteForm, plugFormToWorkflow, unplugFormFromWorkflow } from "@/actions/settings";
 import { fetchAllApplications, allowReattempt, deleteVaultEntry, sendDirectEmail } from "@/actions/admin";
+import { submitReviewRequest } from "@/actions/requests";
 
 // 🟢 SECURITY FIX: Robust Zero-Dependency XSS Sanitizer for Admin Previews (CWE-79)
 const DOMPurify = {
@@ -35,9 +36,29 @@ const DOMPurify = {
   }
 };
 
-export default function SettingsTab() {
+interface SettingsTabProps {
+  isAdmin?: boolean;
+}
+
+export default function SettingsTab({ isAdmin: propIsAdmin }: SettingsTabProps = {}) {
   const { data: session } = useSession();
-  const isAdmin = session?.user?.role === "CLUB_ADMIN";
+
+  // 🟢 BULLETPROOF ADMIN CLEARANCE: Prop > Route Guard > Session Authority
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
+    if (propIsAdmin !== undefined) return propIsAdmin;
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/admin")) return true;
+    return session?.user?.role === "CLUB_ADMIN" || session?.user?.email === "admin@csjmu.ac.in";
+  });
+
+  useEffect(() => {
+    if (propIsAdmin !== undefined) {
+      setIsAdmin(propIsAdmin);
+    } else if (typeof window !== "undefined" && window.location.pathname.startsWith("/admin")) {
+      setIsAdmin(true);
+    } else if (session?.user?.role === "CLUB_ADMIN" || session?.user?.email === "admin@csjmu.ac.in") {
+      setIsAdmin(true);
+    }
+  }, [propIsAdmin, session]);
 
   const [loading, setLoading] = useState<string>("init");
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
@@ -152,7 +173,8 @@ export default function SettingsTab() {
     };
     setForms([...forms, newForm]);
     setEditingFormId(newForm.id);
-    setBuilderView("INSTRUCTIONS");
+    setActiveFieldId(null);
+    setBuilderView("FIELDS");
   };
 
   const handlePublishForm = async () => {
@@ -163,7 +185,12 @@ export default function SettingsTab() {
     if (res.success) { 
       notify(res.message || "Form published successfully!", "success");
       const formsRes = await getAllFormsAdmin();
-      if (formsRes.success && formsRes.data) setForms(formsRes.data);
+      if (formsRes.success && formsRes.data) {
+        setForms(formsRes.data);
+        if (res.formId) {
+          setEditingFormId(res.formId);
+        }
+      }
     } else {
       notify(res.error || "Failed to publish form", "error");
     }
@@ -184,29 +211,62 @@ export default function SettingsTab() {
 
   const handleSubmitForReview = async () => {
     if (!activeForm) return;
+
+    if (!activeForm.questions || activeForm.questions.length === 0) {
+      notify("Cannot submit an empty form. Please add at least one question.", "error");
+      return;
+    }
+
+    const highlightedCount = (activeForm.questions || []).filter((f: any) => f.isHighlighted).length;
+    if (highlightedCount > 4) {
+      notify("Validation Error: You can pin a maximum of 4 fields to the Submissions Vault.", "error");
+      return;
+    }
+
     setLoading("publish");
-    const reviewData = { ...activeForm, isActive: false };
-    const res = await saveCompleteForm(activeForm.id, reviewData, activeForm.questions || []);
+
+    const payload = {
+      formId: activeForm.id,
+      title: activeForm.title || "Untitled Form",
+      description: activeForm.description || "",
+      instructionText: activeForm.instructionText || "",
+      formMode: activeForm.formMode || "NORMAL",
+      isMaster: activeForm.isMaster || false,
+      hasDeclaration: activeForm.hasDeclaration ?? false,
+      declarationText: activeForm.declarationText || "",
+      fields: (activeForm.questions || []).map((q: any, idx: number) => ({
+        fieldName: q.fieldName || `field_${Date.now()}_${idx}`,
+        fieldLabel: q.fieldLabel || `Field ${idx + 1}`,
+        fieldType: q.fieldType || "TEXT",
+        options: q.options || [],
+        isRequired: q.isRequired ?? true,
+        isHighlighted: q.isHighlighted ?? false,
+        placeholder: q.placeholder || "",
+        maxLength: q.maxLength ? Number(q.maxLength) : null,
+        isMultiSelect: q.isMultiSelect ?? false,
+        orderIndex: idx
+      }))
+    };
+
+    const res = await submitReviewRequest("UPDATE_FORM", payload);
     if (res.success) { 
-      notify("Submitted to Admin for review successfully!", "success");
-      const formsRes = await getAllFormsAdmin();
-      if (formsRes.success && formsRes.data) setForms(formsRes.data);
+      notify("Form changes submitted to Supreme Admin for review! Check your Activity Pathway.", "success");
     } else {
-      notify(res.error || "Failed to submit for review", "error");
+      notify(res.error || "Failed to submit form for review.", "error");
     }
     setLoading("");
   };
 
-  // 🟢 NEW LOGIC: Portal Visibility Toggle
+  // 🟢 SAFE LOGIC: Dedicated Portal Visibility Toggle (Never touches or deletes questions)
   const toggleFormActiveStatus = async (formId: string, currentStatus: boolean) => {
     setLoading(`toggle_active_${formId}`);
     try {
-      const res = await saveCompleteForm(formId, { isActive: !currentStatus }, activeForm?.questions || []);
+      const res = await toggleFormStatus(formId, { isActive: !currentStatus });
       if (res.success) {
         setForms(forms.map(f => f.id === formId ? { ...f, isActive: !currentStatus } : f));
-        notify(currentStatus ? "Portal intake disabled (HIDDEN)" : "Portal intake enabled (LIVE)", "success");
+        notify(res.message || (!currentStatus ? "Portal intake enabled (LIVE)" : "Portal intake disabled (HIDDEN)"), "success");
       } else {
-        notify("Failed to change visibility", "error");
+        notify(res.error || "Failed to change visibility", "error");
       }
     } catch (error) {
       notify("Network error", "error");
@@ -214,21 +274,61 @@ export default function SettingsTab() {
     setLoading("");
   };
 
-  // 🟢 NEW LOGIC: Exec Vault Access Toggle
+  // 🟢 SAFE LOGIC: Dedicated Exec Vault Access Toggle (Never touches or deletes questions)
   const toggleExecVaultAccess = async (formId: string, currentAccess: boolean) => {
     setLoading(`toggle_vault_${formId}`);
     try {
-      const res = await saveCompleteForm(formId, { execVaultAccess: !currentAccess }, activeForm?.questions || []);
+      const res = await toggleFormStatus(formId, { execVaultAccess: !currentAccess });
       if (res.success) {
         setForms(forms.map(f => f.id === formId ? { ...f, execVaultAccess: !currentAccess } : f));
-        notify(!currentAccess ? "Exec access granted" : "Exec access revoked", "success");
+        notify(res.message || (!currentAccess ? "Exec access granted" : "Exec access revoked"), "success");
       } else {
-        notify("Failed to change vault access", "error");
+        notify(res.error || "Failed to change vault access", "error");
       }
     } catch (error) {
       notify("Network error", "error");
     }
     setLoading("");
+  };
+
+  // 🟢 NEW: Delete Form Handler
+  const handleDeleteForm = async (formId: string, formTitle: string) => {
+    if (!confirm(`Are you sure you want to permanently delete "${formTitle}"? This cannot be undone.`)) {
+      return;
+    }
+    setLoading(`delete_${formId}`);
+    try {
+      const res = await deleteForm(formId);
+      if (res.success) {
+        notify(res.message || "Form deleted successfully!", "success");
+        const remaining = forms.filter(f => f.id !== formId);
+        setForms(remaining);
+        if (editingFormId === formId) {
+          setEditingFormId(remaining[0]?.id || null);
+          setActiveFieldId(null);
+        }
+      } else {
+        notify(res.error || "Failed to delete form", "error");
+      }
+    } catch (error) {
+      notify("Network error while deleting form", "error");
+    }
+    setLoading("");
+  };
+
+  // 🟢 NEW: Jump Shortcuts
+  const handleJumpToBuilder = (formId: string) => {
+    setEditingFormId(formId);
+    setActiveFieldId(null);
+    setSettingsSubTab("BUILDER");
+    setBuilderView("FIELDS");
+  };
+
+  const handleQuickPreview = (formId: string) => {
+    setEditingFormId(formId);
+    setActiveFieldId(null);
+    setSettingsSubTab("BUILDER");
+    setBuilderView("PREVIEW");
   };
 
   const handlePlugForm = async (formId: string) => {
@@ -309,6 +409,27 @@ export default function SettingsTab() {
   const allowedVaultForms = forms.filter(f => isAdmin || f.execVaultAccess);
   const vaultFormConfig = allowedVaultForms.find(f => f.id === vaultFormId) || allowedVaultForms[0];
   const pinnedFields = vaultFormConfig?.questions?.filter((f: any) => f.isHighlighted) || [];
+  
+  // 🟢 SMART FILTER: Current Vault Submissions & Length for Smooth Pagination
+  const effectiveVaultId = vaultFormConfig?.id || vaultFormId;
+  const currentFilteredResponses = studentResponses.filter(r => r.formId === effectiveVaultId);
+  const totalFilteredCount = currentFilteredResponses.length;
+
+  // 🟢 KEYBOARD SHORTCUTS FOR SUBMISSION MODAL (ArrowLeft, ArrowRight, Escape)
+  useEffect(() => {
+    if (selectedResponseIndex === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") {
+        setSelectedResponseIndex(prev => (prev !== null && prev > 0 ? prev - 1 : prev));
+      } else if (e.key === "ArrowRight") {
+        setSelectedResponseIndex(prev => (prev !== null && prev < totalFilteredCount - 1 ? prev + 1 : prev));
+      } else if (e.key === "Escape") {
+        setSelectedResponseIndex(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedResponseIndex, totalFilteredCount]);
 
   if (loading === "init") return <div className="p-10 text-center font-bold text-slate-500">Initializing Engine...</div>;
 
@@ -365,22 +486,59 @@ export default function SettingsTab() {
       {settingsSubTab === "BUILDER" && activeForm && (
         <div className="w-full space-y-6 animate-in fade-in">
           {/* EDITOR TOPBAR */}
-          <div className="clay-card p-4 sm:p-5 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="clay-card p-4 sm:p-5 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div className="flex items-center gap-3 flex-wrap">
-              <select 
-                value={editingFormId || ""} 
-                onChange={(e) => setEditingFormId(e.target.value)} 
-                className="clay-inset text-[#0F2547] text-xs sm:text-sm font-black px-4 py-2.5 rounded-2xl outline-none cursor-pointer border border-slate-200/80 shadow-inner"
-              >
-                {forms.map(form => (
-                  <option key={form.id} value={form.id}>
-                    {form.isMaster ? "⭐" : "📄"} {form.title}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block mb-1">Target Form</span>
+                <select 
+                  value={editingFormId || ""} 
+                  onChange={(e) => {
+                    setEditingFormId(e.target.value);
+                    setActiveFieldId(null);
+                  }} 
+                  className="clay-inset text-[#0F2547] text-xs sm:text-sm font-black px-4 py-2.5 rounded-2xl outline-none cursor-pointer border border-slate-200/80 shadow-inner min-w-[220px]"
+                >
+                  <optgroup label="👑 CORE PROGRAM PIPELINE (Presenter Workflow)">
+                    {forms.filter(f => f.isMaster).map(form => (
+                      <option key={form.id} value={form.id}>
+                        ⭐ {form.title} (Core Pipeline)
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="📅 CAMPUS EVENTS &amp; CUSTOM INTAKES">
+                    {forms.filter(f => !f.isMaster).map(form => (
+                      <option key={form.id} value={form.id}>
+                        📄 {form.title} ({form.formMode === "EVENT" ? "Event Form" : "Custom Intake"})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              {/* Scope & Distinction Banner */}
+              {activeForm.isMaster ? (
+                <div className="hidden sm:flex items-center gap-2 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 px-3.5 py-2 rounded-2xl shadow-xs">
+                  <PlugZap className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
+                  <div>
+                    <span className="text-[10px] font-black uppercase text-amber-900 block leading-tight">Core Program Pipeline</span>
+                    <span className="text-[9px] font-bold text-amber-700/80">Applicants route to Candidate Workflow &amp; Weekly Slots</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="hidden sm:flex items-center gap-2 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 px-3.5 py-2 rounded-2xl shadow-xs">
+                  <FolderKanban className="w-4 h-4 text-blue-600 shrink-0" />
+                  <div>
+                    <span className="text-[10px] font-black uppercase text-blue-900 block leading-tight">
+                      {activeForm.formMode === "EVENT" ? "Campus Event Registration" : "Custom Standalone Intake"}
+                    </span>
+                    <span className="text-[9px] font-bold text-blue-700/80">Submissions stored in separate Form Vault</span>
+                  </div>
+                </div>
+              )}
+
               <button 
                 onClick={handleCreateNewForm} 
-                className="text-xs font-black text-blue-700 bg-blue-50/90 hover:bg-blue-100/90 px-4 py-2.5 rounded-2xl border border-blue-200 shadow-xs transition-all cursor-pointer"
+                className="text-xs font-black text-blue-700 bg-blue-50/90 hover:bg-blue-100/90 px-4 py-2.5 rounded-2xl border border-blue-200 shadow-xs transition-all cursor-pointer self-end mb-0.5"
               >
                 + New Form
               </button>
@@ -464,15 +622,25 @@ export default function SettingsTab() {
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Processing Mode</label>
-                      <select 
-                        value={activeForm.formMode} 
-                        onChange={e => updateActiveForm({formMode: e.target.value})} 
-                        className="clay-input w-full text-xs font-bold px-3.5 py-2.5 rounded-xl cursor-pointer"
-                      >
-                        <option value="NORMAL">Normal Mode</option>
-                        <option value="QUEUE">Queue Mode</option>
-                        <option value="EVENT">Event Mode</option>
-                      </select>
+                      {activeForm.isMaster ? (
+                        <div className="clay-inset p-2.5 rounded-xl border border-amber-200/80 bg-amber-50/50 space-y-1">
+                          <span className="text-xs font-black text-amber-800 flex items-center gap-1">
+                            <PlugZap className="w-3.5 h-3.5 text-amber-600" /> Core Queue Pipeline
+                          </span>
+                          <p className="text-[9px] text-amber-700/80 font-medium">
+                            Locked to Weekly Bulletin Candidate Workflow. Unplug in Live Intake Control to reassign.
+                          </p>
+                        </div>
+                      ) : (
+                        <select 
+                          value={activeForm.formMode} 
+                          onChange={e => updateActiveForm({formMode: e.target.value})} 
+                          className="clay-input w-full text-xs font-bold px-3.5 py-2.5 rounded-xl cursor-pointer"
+                        >
+                          <option value="EVENT">Event Mode (Workshop / Session Registration)</option>
+                          <option value="NORMAL">Normal Mode (General Form Submission)</option>
+                        </select>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1032,94 +1200,277 @@ export default function SettingsTab() {
         </div>
       )}
 
-      {/* ================= PUBLISHED MODULE (🟢 UPDATED WITH PLUG) ================= */}
+      {/* ================= PUBLISHED MODULE (🟢 HIGH-DENSITY REDESIGN WITH ACTIONS) ================= */}
       {settingsSubTab === "PUBLISHED" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 animate-in fade-in">
-          {forms.map((form) => (
-            <div key={form.id} className={`clay-card p-6 sm:p-7 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col justify-between ${form.isMaster ? "border-l-4 border-l-amber-400 bg-amber-50/20" : ""}`}>
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div>
-                    <span className="text-[10px] font-black uppercase text-slate-400 bg-slate-100 px-2.5 py-1 rounded-md">MODE: {form.formMode}</span>
-                    <h3 className="font-extrabold text-slate-800 text-lg flex items-center gap-2 mt-3">
-                      {/* 🟢 LOGIC FIX: Dynamic Labels based on actual form mode */}
-                      {form.formMode === "QUEUE" ? "⭐ Core Queue" : form.formMode === "NORMAL" ? "📄 Standard Form" : "📅 Event Form"}: {form.title}
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">{form.description}</p>
-                  </div>
-                </div>
-                <div className="space-y-3 pt-4 border-t border-slate-100">
-                  <div className="flex justify-between items-center bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    <span className="text-xs font-bold text-slate-600 flex items-center gap-2"><Globe className="w-4 h-4 text-blue-500" /> Portal Visibility</span>
-                    {isAdmin ? (
-                      <button 
-                        onClick={() => toggleFormActiveStatus(form.id, form.isActive)} 
-                        disabled={loading.startsWith("toggle")}
-                        className={`text-[10px] font-black px-3 py-1.5 rounded-full transition-all cursor-pointer shadow-sm border ${form.isActive ? "bg-emerald-100 text-emerald-700 border-emerald-300 hover:bg-red-100 hover:text-red-700 hover:border-red-300" : "bg-slate-200 text-slate-500 border-slate-300 hover:bg-emerald-100 hover:text-emerald-700 hover:border-emerald-300"}`}
-                        title={form.isActive ? "Click to Disable Intake" : "Click to Enable Intake"}
-                      >
-                        {form.isActive ? "LIVE" : "HIDDEN"}
-                      </button>
-                    ) : (
-                      <span className={`text-[10px] font-black px-2 py-1 rounded-full ${form.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>{form.isActive ? "LIVE" : "HIDDEN"}</span>
-                    )}
+        <div className="space-y-5 animate-in fade-in">
+          {/* Top Bar for Published Module */}
+          <div className="clay-card p-4 sm:p-5 rounded-3xl border-2 border-white/95 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                <h2 className="text-base sm:text-lg font-black text-[#0F2547]">Live Intake &amp; Workflow Directory</h2>
+              </div>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">
+                Toggle public student access, control executive vault clearance, and plug custom forms into the core candidate pipeline.
+              </p>
+            </div>
+            <button
+              onClick={handleCreateNewForm}
+              className="clay-btn-primary px-4 py-2.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shrink-0 cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Create New Form</span>
+            </button>
+          </div>
+
+          {/* High-Density Responsive Card Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-stretch">
+            {forms.map((form) => (
+              <div 
+                key={form.id} 
+                className={`clay-card p-5 sm:p-6 rounded-[28px] border-2 border-white/95 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden group ${
+                  form.isMaster ? "ring-2 ring-amber-400/50 bg-gradient-to-br from-amber-50/25 via-white to-amber-50/10" : ""
+                }`}
+              >
+                <div>
+                  {/* Top Status Badges Row */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {form.isMaster ? (
+                        <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1 shadow-xs">
+                          <PlugZap className="w-3 h-3 text-amber-600 animate-pulse" /> Core Queue
+                        </span>
+                      ) : form.formMode === "EVENT" ? (
+                        <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                          📅 Event Form
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                          📄 Standard
+                        </span>
+                      )}
+
+                      {form.isActive ? (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> LIVE
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">
+                          HIDDEN
+                        </span>
+                      )}
+                    </div>
+
+                    <span className="text-[10px] font-bold text-slate-500 bg-white/90 border border-slate-200 px-2.5 py-0.5 rounded-full shadow-xs">
+                      📊 {form._count?.responses ?? 0} Submissions
+                    </span>
                   </div>
 
-                  <div className="flex justify-between items-center bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    <span className="text-xs font-bold text-slate-600 flex items-center gap-2"><Lock className="w-4 h-4 text-amber-500" /> Exec Vault Access</span>
-                    {isAdmin ? (
-                      <button 
-                        onClick={() => toggleExecVaultAccess(form.id, form.execVaultAccess)} 
-                        disabled={loading.startsWith("toggle")}
-                        className={`text-[10px] font-black px-3 py-1.5 rounded-full transition-all cursor-pointer shadow-sm border ${form.execVaultAccess ? "bg-purple-100 text-purple-700 border-purple-300 hover:bg-slate-200 hover:text-slate-500 hover:border-slate-300" : "bg-slate-200 text-slate-500 border-slate-300 hover:bg-purple-100 hover:text-purple-700 hover:border-purple-300"}`}
-                        title={form.execVaultAccess ? "Click to Revoke Access" : "Click to Grant Access"}
-                      >
-                        {form.execVaultAccess ? "GRANTED" : "DENIED"}
-                      </button>
+                  {/* Form Title & Description */}
+                  <h3 className="text-base font-black text-[#0F2547] leading-snug mt-2 truncate" title={form.title}>
+                    {form.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium line-clamp-2 mt-1 min-h-[32px]">
+                    {form.description || "No description provided for this intake."}
+                  </p>
+
+                  {/* Dual Tactile Control Switches */}
+                  <div className="clay-inset p-3.5 rounded-2xl border border-slate-200/70 space-y-2.5 mt-3.5">
+                    {/* Switch 1: Portal Visibility */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Portal Intake</span>
+                      </span>
+                      {isAdmin ? (
+                        <button
+                          onClick={() => toggleFormActiveStatus(form.id, form.isActive)}
+                          disabled={loading.startsWith("toggle")}
+                          className={`text-[10px] font-black px-3 py-1 rounded-full transition-all cursor-pointer shadow-xs border ${
+                            form.isActive 
+                              ? "bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-red-50 hover:text-red-700 hover:border-red-300" 
+                              : "bg-slate-200/90 text-slate-600 border-slate-300 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300"
+                          }`}
+                          title={form.isActive ? "Click to Disable Portal Intake" : "Click to Enable Portal Intake"}
+                        >
+                          {form.isActive ? "LIVE (CLICK TO OFF)" : "OFF (CLICK TO LIVE)"}
+                        </button>
+                      ) : (
+                        <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${form.isActive ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>
+                          {form.isActive ? "LIVE" : "OFF"}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Switch 2: Exec Vault Access */}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
+                      <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Executive Vault</span>
+                      </span>
+                      {isAdmin ? (
+                        <button
+                          onClick={() => toggleExecVaultAccess(form.id, form.execVaultAccess)}
+                          disabled={loading.startsWith("toggle")}
+                          className={`text-[10px] font-black px-3 py-1 rounded-full transition-all cursor-pointer shadow-xs border ${
+                            form.execVaultAccess 
+                              ? "bg-purple-100 text-purple-800 border-purple-300 hover:bg-slate-200 hover:text-slate-600 hover:border-slate-300" 
+                              : "bg-slate-200/90 text-slate-600 border-slate-300 hover:bg-purple-50 hover:text-purple-700 hover:border-purple-300"
+                          }`}
+                          title={form.execVaultAccess ? "Click to Revoke Exec Access" : "Click to Grant Exec Access"}
+                        >
+                          {form.execVaultAccess ? "UNLOCKED" : "LOCKED"}
+                        </button>
+                      ) : (
+                        <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${form.execVaultAccess ? "bg-purple-100 text-purple-800" : "bg-slate-200 text-slate-600"}`}>
+                          {form.execVaultAccess ? "UNLOCKED" : "LOCKED"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom Action Row */}
+                <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                  {/* Left Actions: Edit & Preview */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleJumpToBuilder(form.id)}
+                      className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-700 hover:text-blue-600 flex items-center gap-1 shadow-xs"
+                      title="Edit form fields in Builder"
+                    >
+                      <PenTool className="w-3 h-3 text-blue-600" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      onClick={() => handleQuickPreview(form.id)}
+                      className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-700 hover:text-emerald-600 flex items-center gap-1 shadow-xs"
+                      title="Preview student application view"
+                    >
+                      <Play className="w-3 h-3 text-emerald-600" />
+                      <span>Preview</span>
+                    </button>
+                  </div>
+
+                  {/* Right Actions: Plug & Delete */}
+                  <div className="flex items-center gap-1.5">
+                    {form.isMaster ? (
+                      isAdmin && (
+                        <button
+                          onClick={() => handleUnplugForm(form.id)}
+                          disabled={loading.startsWith("plug")}
+                          className="clay-btn px-3 py-1.5 text-[10px] font-black uppercase text-amber-800 bg-amber-100/90 border border-amber-300 rounded-xl flex items-center gap-1 shadow-xs hover:bg-red-50 hover:text-red-700 hover:border-red-300 transition-colors"
+                          title="Disconnect from Core Pipeline"
+                        >
+                          <PlugZap className="w-3.5 h-3.5 animate-pulse text-amber-700" />
+                          <span>{loading === "plug_" + form.id ? "..." : "Unplug"}</span>
+                        </button>
+                      )
                     ) : (
-                      <span className={`text-[10px] font-black px-2 py-1 rounded-full ${form.execVaultAccess ? "bg-purple-100 text-purple-700" : "bg-slate-200 text-slate-500"}`}>{form.execVaultAccess ? "GRANTED" : "DENIED"}</span>
+                      isAdmin && (
+                        <button
+                          onClick={() => handlePlugForm(form.id)}
+                          disabled={loading.startsWith("plug")}
+                          className="clay-btn px-3 py-1.5 text-[10px] font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-xl flex items-center gap-1 shadow-xs"
+                          title="Plug this form as the Core Pipeline Form"
+                        >
+                          <Plug className="w-3.5 h-3.5 text-blue-600" />
+                          <span>{loading === "plug_" + form.id ? "..." : "Plug"}</span>
+                        </button>
+                      )
+                    )}
+
+                    {/* Delete Button (Allowed only for non-master forms and admins) */}
+                    {isAdmin && !form.isMaster && (
+                      <button
+                        onClick={() => handleDeleteForm(form.id, form.title)}
+                        disabled={loading.startsWith("delete")}
+                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors border border-transparent hover:border-red-200 cursor-pointer"
+                        title={`Delete "${form.title}"`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
                 </div>
               </div>
-              
-              {/* 🟢 NEW: PLUG TO WORKFLOW CONTROL */}
-              <div className="mt-5 pt-5 border-t border-slate-100 flex justify-end">
-                {form.isMaster ? (
-                  <button 
-                    onClick={() => handleUnplugForm(form.id)}
-                    disabled={loading.startsWith("plug")}
-                    className="clay-btn px-4 py-2 text-[11px] font-black uppercase tracking-widest text-amber-700 bg-amber-100 border border-amber-300 rounded-xl flex items-center gap-2 shadow-[0_0_15px_rgba(251,191,36,0.3)] cursor-pointer hover:bg-red-100 hover:text-red-700 hover:border-red-300 transition-colors"
-                  >
-                    <PlugZap className="w-4 h-4 animate-pulse" /> 
-                    {loading === "plug_" + form.id ? "Disconnecting..." : "Connected (Click to Unplug)"}
-                  </button>
-                ) : (
-                  <button 
-                    onClick={() => handlePlugForm(form.id)} 
-                    disabled={loading.startsWith("plug")} 
-                    className="clay-btn px-4 py-2 text-xs font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-xl flex items-center gap-2 transition-all hover:shadow-sm"
-                  >
-                    <Plug className="w-4 h-4" /> Plug into Pipeline
-                  </button>
-                )}
-              </div>
+            ))}
+          </div>
+
+          {forms.length === 0 && (
+            <div className="text-center py-16 clay-card rounded-3xl border-2 border-dashed border-slate-300 text-slate-400 space-y-3">
+              <FolderKanban className="w-12 h-12 mx-auto opacity-40 text-blue-500" />
+              <h3 className="font-extrabold text-base text-[#0F2547]">No published intake forms found</h3>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">Create and publish your first club registration or workshop application.</p>
+              <button onClick={handleCreateNewForm} className="clay-btn-primary px-5 py-2 text-xs font-bold inline-flex items-center gap-2">
+                <PlusCircle className="w-4 h-4" /> Create Form
+              </button>
             </div>
-          ))}
+          )}
         </div>
       )}
 
       {/* ================= DATA VAULT ================= */}
       {settingsSubTab === "RESPONSES" && (
         <div className="clay-card p-5 sm:p-7 md:p-8 rounded-3xl border-2 border-white/95 shadow-sm animate-in fade-in space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-200 pb-4 gap-3">
-            <div>
-              <h2 className="text-lg font-extrabold text-[#0F2547] flex items-center gap-2">Data Vault</h2>
-              <select value={vaultFormId} onChange={e => setVaultFormId(e.target.value)} className="mt-2 bg-slate-100 text-xs font-bold text-slate-700 px-3 py-2 rounded-lg outline-none cursor-pointer border border-slate-200">
-                {allowedVaultForms.map(form => <option key={form.id} value={form.id}>{form.title}</option>)}
-              </select>
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-200 pb-4 gap-4">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div>
+                <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block mb-1">Select Vault Dataset</span>
+                <select 
+                  value={vaultFormId} 
+                  onChange={e => {
+                    setVaultFormId(e.target.value);
+                    setSelectedResponseIndex(null);
+                  }} 
+                  className="clay-inset text-[#0F2547] text-xs sm:text-sm font-black px-4 py-2.5 rounded-2xl outline-none cursor-pointer border border-slate-200/80 shadow-inner min-w-[240px]"
+                >
+                  <optgroup label="👑 CORE PROGRAM PIPELINE (Weekly Bulletin)">
+                    {allowedVaultForms.filter(f => f.isMaster).map(form => (
+                      <option key={form.id} value={form.id}>
+                        ⭐ {form.title} ({studentResponses.filter(r => r.formId === form.id).length} Records)
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="📅 CAMPUS EVENTS &amp; CUSTOM INTAKES">
+                    {allowedVaultForms.filter(f => !f.isMaster).map(form => (
+                      <option key={form.id} value={form.id}>
+                        📄 {form.title} ({studentResponses.filter(r => r.formId === form.id).length} Records)
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              {/* Vault Scope Indicator */}
+              {vaultFormConfig?.isMaster ? (
+                <div className="hidden sm:flex items-center gap-2 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 px-3.5 py-2 rounded-2xl shadow-xs">
+                  <PlugZap className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
+                  <div>
+                    <span className="text-[10px] font-black uppercase text-amber-900 block leading-tight">Presenter Candidate Workflow</span>
+                    <span className="text-[9px] font-bold text-amber-700/80">Records synced with Candidate Pipeline &amp; Weekly Slots</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="hidden sm:flex items-center gap-2 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 px-3.5 py-2 rounded-2xl shadow-xs">
+                  <FolderKanban className="w-4 h-4 text-blue-600 shrink-0" />
+                  <div>
+                    <span className="text-[10px] font-black uppercase text-blue-900 block leading-tight">Event Submissions Vault</span>
+                    <span className="text-[9px] font-bold text-blue-700/80">Independent registrations for {vaultFormConfig?.title}</span>
+                  </div>
+                </div>
+              )}
             </div>
-            <button onClick={handleExportCSV} className="clay-btn-primary px-4 py-2 text-xs font-bold flex gap-2 transition-transform hover:scale-105 active:scale-95"><Download className="w-4 h-4" /> Export DB</button>
+
+            <div className="flex items-center gap-2 self-end">
+              <span className="text-[11px] font-bold text-slate-500 bg-white/80 border border-slate-200 px-3 py-2 rounded-2xl">
+                Showing {totalFilteredCount} record(s)
+              </span>
+              <button onClick={handleExportCSV} className="clay-btn-primary px-4 py-2.5 text-xs font-bold flex items-center gap-2 transition-transform hover:scale-105 active:scale-95 shadow-md">
+                <Download className="w-4 h-4" /> 
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/95 shadow-xs">
@@ -1133,30 +1484,37 @@ export default function SettingsTab() {
                 </tr>
               </thead>
               <tbody className="text-xs text-slate-700 font-medium">
-                {studentResponses.filter(r => r.formId === vaultFormId).length > 0 ? studentResponses.filter(r => r.formId === vaultFormId).map((res, index) => {
+                {currentFilteredResponses.length > 0 ? currentFilteredResponses.map((res, index) => {
                   let parsedData: any = {}; try { parsedData = JSON.parse(res.dynamicData || "{}"); } catch (e) {}
                   return (
-                    <tr key={res.id} onDoubleClick={() => setSelectedResponseIndex(index)} className="border-b border-slate-100 hover:bg-blue-50/50 cursor-pointer transition-colors">
-                      <td className="p-3"><p className="font-extrabold text-[#0F2547]">{res.name}</p><p className="text-[10px] text-slate-500">{res.email}</p></td>
+                    <tr key={res.id} onDoubleClick={() => setSelectedResponseIndex(index)} className="border-b border-slate-100 hover:bg-blue-50/50 cursor-pointer transition-colors group">
+                      <td className="p-3" onClick={() => setSelectedResponseIndex(index)}>
+                        <div className="flex items-center gap-2">
+                          <Eye className="w-3.5 h-3.5 text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                          <div>
+                            <p className="font-extrabold text-[#0F2547] group-hover:text-blue-700 transition-colors">{res.name}</p>
+                            <p className="text-[10px] text-slate-500">{res.email}</p>
+                          </div>
+                        </div>
+                      </td>
                       {pinnedFields.map((pf: any) => (
-                        <td key={pf.id} className="p-3 text-slate-600">
+                        <td key={pf.id} className="p-3 text-slate-600" onClick={() => setSelectedResponseIndex(index)}>
                           {parsedData[pf.fieldLabel] ? (
                              String(parsedData[pf.fieldLabel]).startsWith("http") ? (
-                               <a href={String(parsedData[pf.fieldLabel])} target="_blank" rel="noopener noreferrer" className="text-blue-600 font-bold hover:underline flex items-center gap-1"><LinkIcon className="w-3 h-3"/> View File</a>
+                               <a href={String(parsedData[pf.fieldLabel])} target="_blank" rel="noopener noreferrer" className="text-blue-600 font-bold hover:underline flex items-center gap-1" onClick={e => e.stopPropagation()}><LinkIcon className="w-3 h-3"/> View File</a>
                              ) : String(parsedData[pf.fieldLabel]).startsWith("data:application/pdf") || String(parsedData[pf.fieldLabel]).startsWith("data:image/") ? (
-                               <a href={String(parsedData[pf.fieldLabel])} download={`File_${res.name.replace(/\s+/g, '_')}`} className="text-blue-500 hover:underline flex items-center gap-1"><Download className="w-3 h-3"/> Download</a>
+                               <a href={String(parsedData[pf.fieldLabel])} download={`File_${res.name.replace(/\s+/g, '_')}`} className="text-blue-500 hover:underline flex items-center gap-1" onClick={e => e.stopPropagation()}><Download className="w-3 h-3"/> Download</a>
                              ) : Array.isArray(parsedData[pf.fieldLabel]) ? (
                                parsedData[pf.fieldLabel].join(", ")
                              ) : String(parsedData[pf.fieldLabel])
                           ) : "-"}
                         </td>
                       ))}
-                      <td className="p-3 text-slate-400 whitespace-nowrap">{res.date}</td>
+                      <td className="p-3 text-slate-400 whitespace-nowrap" onClick={() => setSelectedResponseIndex(index)}>{res.date}</td>
                       
                       {/* 🟢 STRICTLY ADMIN ONLY ACTIONS: Delete, Reattempt, Nudge */}
                       {isAdmin && (
                         <td className="p-3 text-right">
-                          {/* Removing opacity-0 group-hover:opacity-100 so buttons are ALWAYS visible to Admin */}
                           <div className="flex items-center justify-end gap-1.5 transition-opacity">
                             
                             {/* NUDGE BUTTON */}
@@ -1173,7 +1531,7 @@ export default function SettingsTab() {
                                 }
                               }}
                               disabled={loading.startsWith("nudge")}
-                              className="p-1.5 bg-amber-50 text-amber-600 rounded-lg hover:bg-amber-100 transition-colors shadow-sm"
+                              className="p-1.5 bg-amber-50 text-amber-600 rounded-lg hover:bg-amber-100 transition-colors shadow-sm cursor-pointer"
                               title="Send Nudge Email"
                             >
                               <Bell className="w-3.5 h-3.5" />
@@ -1194,7 +1552,7 @@ export default function SettingsTab() {
                                 }
                               }}
                               disabled={loading.startsWith("reattempt")}
-                              className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors shadow-sm"
+                              className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors shadow-sm cursor-pointer"
                               title="Allow Reattempt"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
@@ -1215,7 +1573,7 @@ export default function SettingsTab() {
                                 }
                               }}
                               disabled={loading.startsWith("delete")}
-                              className="p-1.5 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 transition-colors shadow-sm"
+                              className="p-1.5 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 transition-colors shadow-sm cursor-pointer"
                               title="Delete Record"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1225,62 +1583,145 @@ export default function SettingsTab() {
                         </td>
                       )}
                     </tr>
-                  )
-                }) : <tr><td colSpan={10} className="p-8 text-center text-slate-400 font-bold">No submissions found.</td></tr>}
+                  );
+                }) : <tr><td colSpan={10} className="p-8 text-center text-slate-400 font-bold">No submissions found in this dataset.</td></tr>}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* MODAL FOR STUDENT DATA */}
-      {selectedResponseIndex !== null && studentResponses.filter(r => r.formId === vaultFormId)[selectedResponseIndex] && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95">
-          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col clay-card shadow-2xl">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center z-10">
-              <div>
-                <h3 className="text-lg font-extrabold text-[#0F2547]">{studentResponses.filter(r => r.formId === vaultFormId)[selectedResponseIndex].name}</h3>
-                <p className="text-xs text-slate-500">{studentResponses.filter(r => r.formId === vaultFormId)[selectedResponseIndex].email}</p>
+      {/* ================= MODAL FOR STUDENT DATA WITH SMOOTH PREV / NEXT NAVIGATION ================= */}
+      {selectedResponseIndex !== null && currentFilteredResponses[selectedResponseIndex] && (() => {
+        const currentRes = currentFilteredResponses[selectedResponseIndex];
+        const hasPrev = selectedResponseIndex > 0;
+        const hasNext = selectedResponseIndex < totalFilteredCount - 1;
+
+        let parsedData: any = {};
+        try {
+          parsedData = typeof currentRes.dynamicData === 'string'
+            ? JSON.parse(currentRes.dynamicData)
+            : currentRes.dynamicData || {};
+        } catch (e) {}
+
+        const validEntries = Object.entries(parsedData).filter(
+          ([k, v]) => !k.startsWith('$ACTION_') && v !== null && v !== ""
+        );
+
+        return (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95">
+            <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] flex flex-col clay-card shadow-2xl border-2 border-white/95 overflow-hidden">
+              {/* Modal Top Header with Quick Prev/Next & Counter */}
+              <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between gap-3 bg-gradient-to-b from-white to-slate-50/50">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[10px] font-black uppercase text-blue-700 bg-blue-100/80 px-2.5 py-0.5 rounded-full border border-blue-200">
+                      Applicant {selectedResponseIndex + 1} of {totalFilteredCount}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">
+                      Applied: {currentRes.date}
+                    </span>
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-black text-[#0F2547] truncate">{currentRes.name}</h3>
+                  <p className="text-xs text-slate-500 font-medium truncate">{currentRes.email}</p>
+                </div>
+
+                {/* Header Controls: Prev, Next, Close */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => setSelectedResponseIndex(prev => (prev !== null && prev > 0 ? prev - 1 : prev))}
+                    disabled={!hasPrev}
+                    className="clay-btn p-2 rounded-xl text-slate-700 hover:text-blue-600 disabled:opacity-30 disabled:cursor-not-allowed shadow-xs cursor-pointer"
+                    title="Previous Applicant (Left Arrow)"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setSelectedResponseIndex(prev => (prev !== null && prev < totalFilteredCount - 1 ? prev + 1 : prev))}
+                    disabled={!hasNext}
+                    className="clay-btn p-2 rounded-xl text-slate-700 hover:text-blue-600 disabled:opacity-30 disabled:cursor-not-allowed shadow-xs cursor-pointer"
+                    title="Next Applicant (Right Arrow)"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setSelectedResponseIndex(null)}
+                    className="w-9 h-9 bg-slate-100 hover:bg-red-100 hover:text-red-600 rounded-xl font-bold flex items-center justify-center transition-colors ml-1 cursor-pointer"
+                    title="Close (Esc)"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-              <button onClick={() => setSelectedResponseIndex(null)} className="w-8 h-8 bg-slate-100 hover:bg-red-100 hover:text-red-600 rounded-full font-bold flex items-center justify-center">✕</button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-4 bg-slate-50/50 flex-1 custom-scrollbar">
-               {(() => {
-                  const currentRes = studentResponses.filter(r => r.formId === vaultFormId)[selectedResponseIndex];
-                  let parsedData = {}; 
-                  try { 
-                    parsedData = typeof currentRes.dynamicData === 'string' 
-                      ? JSON.parse(currentRes.dynamicData) 
-                      : currentRes.dynamicData || {}; 
-                  } catch (e) {}
-                  
-                  const validEntries = Object.entries(parsedData).filter(([k, v]) => !k.startsWith('$ACTION_') && v !== null && v !== "");
 
-                  if(validEntries.length === 0) {
-                     return <div className="text-center text-slate-400 text-xs font-bold py-10">No dynamic responses recorded.</div>;
-                  }
-
-                  return validEntries.map(([key, value], i) => (
-                    <div key={i} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:border-blue-200 transition-colors">
+              {/* Modal Content Body */}
+              <div className="p-6 overflow-y-auto space-y-3.5 bg-slate-50/40 flex-1 custom-scrollbar">
+                {validEntries.length === 0 ? (
+                  <div className="text-center text-slate-400 text-xs font-bold py-12 space-y-1">
+                    <p>No extra dynamic fields recorded for this entry.</p>
+                  </div>
+                ) : (
+                  validEntries.map(([key, value], i) => (
+                    <div key={i} className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-blue-200 transition-colors">
                       <span className="text-[10px] font-black text-blue-600 uppercase tracking-wider mb-1 block">{key}</span>
-                      {String(value).startsWith("http") ? (
-                        <div className="mt-1.5"><a href={String(value)} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-blue-600 hover:underline flex items-center gap-1.5"><LinkIcon className="w-4 h-4"/> Open in Google Drive</a></div>
+                      {String(value).startsWith("http") || String(value).startsWith("/uploads") || String(value).startsWith("/") ? (
+                        <div className="mt-1.5">
+                          <a href={String(value)} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-blue-600 hover:underline flex items-center gap-1.5">
+                            <LinkIcon className="w-4 h-4"/> View Attachment Link
+                          </a>
+                        </div>
                       ) : String(value).startsWith("data:application/pdf") || String(value).startsWith("data:image/") ? (
-                        <div className="mt-1.5"><a href={String(value)} download={`${key.replace(/\s+/g, '_')}`} className="text-sm font-bold text-emerald-600 hover:underline flex items-center gap-1.5"><Download className="w-4 h-4"/> Download Attached Document</a></div>
+                        <div className="mt-1.5">
+                          <a href={String(value)} download={`${key.replace(/\s+/g, '_')}`} className="text-sm font-bold text-emerald-600 hover:underline flex items-center gap-1.5">
+                            <Download className="w-4 h-4"/> Download Attached Document
+                          </a>
+                        </div>
                       ) : (
-                        <p className="text-sm font-bold mt-1.5 text-slate-800 leading-relaxed">
-                           {Array.isArray(value) 
-                             ? <span className="bg-slate-100 text-slate-700 px-2 py-1 rounded">{value.join(", ")}</span> 
-                             : String(value)}
+                        <p className="text-sm font-bold mt-1 text-slate-800 leading-relaxed">
+                          {Array.isArray(value) ? (
+                            <span className="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">{value.join(", ")}</span>
+                          ) : (
+                            String(value)
+                          )}
                         </p>
                       )}
                     </div>
-                  ));
-                })()}
+                  ))
+                )}
+              </div>
+
+              {/* Modal Bottom Footer Navigation Bar */}
+              <div className="p-4 bg-white border-t border-slate-100 flex items-center justify-between gap-3">
+                <button
+                  onClick={() => setSelectedResponseIndex(prev => (prev !== null && prev > 0 ? prev - 1 : prev))}
+                  disabled={!hasPrev}
+                  className="clay-btn px-4 py-2 text-xs font-bold text-slate-700 hover:text-blue-600 flex items-center gap-1.5 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </button>
+
+                <div className="text-center">
+                  <span className="text-xs font-black text-[#0F2547]">
+                    Applicant {selectedResponseIndex + 1} of {totalFilteredCount}
+                  </span>
+                  <span className="hidden sm:inline text-[10px] text-slate-400 block font-medium">Use ← and → keyboard keys to navigate</span>
+                </div>
+
+                <button
+                  onClick={() => setSelectedResponseIndex(prev => (prev !== null && prev < totalFilteredCount - 1 ? prev + 1 : prev))}
+                  disabled={!hasNext}
+                  className="clay-btn px-4 py-2 text-xs font-bold text-slate-700 hover:text-blue-600 flex items-center gap-1.5 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </section>
   );
 }

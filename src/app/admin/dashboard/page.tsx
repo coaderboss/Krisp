@@ -34,6 +34,7 @@ export default function AdminDashboardPage() {
   const [pendingTeamCount, setPendingTeamCount] = useState<number>(0);
   const [isLiveSessionActive, setIsLiveSessionActive] = useState<boolean>(false);
   const [formFields, setFormFields] = useState<any[]>([]);
+  const [allForms, setAllForms] = useState<any[]>([]);
   
   // Interactive UI states
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -46,8 +47,15 @@ export default function AdminDashboardPage() {
     setTimeout(() => setToast(null), 4500);
   }
 
-  // Load live counts and data on mount
+  // Load live counts and data on mount & inspect URL tab
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab")?.toUpperCase();
+      if (tabParam === "INBOX" || tabParam === "TEAM" || tabParam === "OVERVIEW") {
+        setSubTab(tabParam as any);
+      }
+    }
     loadDashboardData();
   }, []);
 
@@ -107,6 +115,7 @@ export default function AdminDashboardPage() {
     try {
       const formsRes = await getAllFormsAdmin();
       if (formsRes?.success && formsRes.data) {
+        setAllForms(formsRes.data);
         const master = formsRes.data.find((f: any) => f.isMaster) || formsRes.data[0];
         if (master?.questions) {
           setFormFields(master.questions);
@@ -308,7 +317,27 @@ export default function AdminDashboardPage() {
                           {new Date(req.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                         </span>
                       </div>
-                      <h4 className="font-extrabold text-[#0F2547] text-sm sm:text-base">
+
+                      {/* Display Target Form Preview */}
+                      {(() => {
+                        let parsedData: any = null;
+                        try { parsedData = JSON.parse(req.payload); } catch (e) {}
+                        if (req.actionType === "UPDATE_FORM" && parsedData) {
+                          return (
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-xs font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200">
+                                Target: {parsedData.title || "Untitled Form"}
+                              </span>
+                              <span className="text-[11px] font-bold text-slate-400">
+                                ({parsedData.fields?.length || 0} fields)
+                              </span>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
+
+                      <h4 className="font-extrabold text-[#0F2547] text-sm sm:text-base mt-1">
                         Requested by: <span className="text-blue-600">{req.executive?.name || "Executive"}</span>
                       </h4>
                       <p className="text-xs text-slate-500 font-medium">{req.executive?.email}</p>
@@ -400,18 +429,19 @@ export default function AdminDashboardPage() {
                 catch (e) { return <div className="text-red-500 font-bold text-sm">Failed to parse payload data.</div>; }
 
                 if (viewingPayload.actionType === "UPDATE_FORM") {
-                  const liveFields = formFields || [];
+                  const targetLiveForm = allForms.find((f: any) => f.id === data.formId) || allForms.find((f: any) => f.isMaster) || allForms[0];
+                  const liveFields = targetLiveForm?.questions || formFields || [];
                   const proposedFields = data.fields || [];
 
-                  const liveMap = new Map(liveFields.map((f: any) => [f.fieldName, f]));
-                  const proposedMap = new Map(proposedFields.map((f: any) => [f.fieldName, f]));
+                  const liveMap = new Map<string, any>(liveFields.map((f: any) => [f.fieldName, f]));
+                  const proposedMap = new Map<string, any>(proposedFields.map((f: any) => [f.fieldName, f]));
 
                   // Find Deleted Fields
                   const deletedFields = liveFields.filter((f: any) => !proposedMap.has(f.fieldName));
 
                   // Find New & Modified Fields
                   const comparedFields = proposedFields.map((prop: any) => {
-                    const live = liveMap.get(prop.fieldName);
+                    const live = liveMap.get(prop.fieldName) as any;
                     if (!live) return { ...prop, diffStatus: "NEW" };
                     
                     const isModified = 

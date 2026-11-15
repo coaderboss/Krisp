@@ -269,6 +269,16 @@ export default function LoginPage() {
             </>
           )}
         </div>
+
+        <div className="mt-4 pt-3 text-center border-t border-slate-100">
+          <Link 
+            href="/privacy" 
+            className="text-[11px] font-semibold text-slate-400 hover:text-blue-600 transition-colors inline-flex items-center gap-1.5"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
+            <span>Student Privacy Policy &amp; Charter</span>
+          </Link>
+        </div>
       </div>
     </div>
   );

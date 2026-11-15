@@ -2,7 +2,8 @@ import { google } from "googleapis";
 import { Readable } from "stream";
 
 /**
- * Initializes Google Drive using OAuth2 Refresh Token (Personal 15GB Drive Support)
+ * Initializes Google Drive client using OAuth2 Refresh Token (Personal 15GB Drive Support)
+ * Ensures all files are stored purely on Google Drive to keep database & hosting costs at ZERO.
  */
 function getDriveClient() {
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -33,7 +34,7 @@ export async function uploadFileToDrive(
   const folderId = process.env.GOOGLE_DRIVE_FOLDER_ID;
 
   if (!drive) {
-    throw new Error("Google Drive API OAuth2 credentials not configured.");
+    throw new Error("Google Drive credentials not configured in .env (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN).");
   }
 
   const sanitizedName = `${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
@@ -51,23 +52,32 @@ export async function uploadFileToDrive(
     body: Readable.from(buffer),
   };
 
-  const response = await drive.files.create({
-    requestBody: fileMetadata,
-    media: media,
-    fields: "id, name, webViewLink, webContentLink",
-  });
-
-  const fileId = response.data.id;
-  if (!fileId) throw new Error("Failed to retrieve file ID from Google Drive.");
-
   try {
-    await drive.permissions.create({
-      fileId: fileId,
-      requestBody: { role: "reader", type: "anyone" },
+    const response = await drive.files.create({
+      requestBody: fileMetadata,
+      media: media,
+      fields: "id, name, webViewLink, webContentLink",
     });
-  } catch (permErr) {
-    console.warn("[GDrive] Warning: Could not set public permissions", permErr);
-  }
 
-  return response.data.webViewLink || `https://drive.google.com/file/d/${fileId}/view?usp=sharing`;
+    const fileId = response.data.id;
+    if (!fileId) throw new Error("Failed to retrieve file ID from Google Drive.");
+
+    try {
+      await drive.permissions.create({
+        fileId: fileId,
+        requestBody: { role: "reader", type: "anyone" },
+      });
+    } catch (permErr) {
+      console.warn("[GDrive] Warning: Could not set public permissions", permErr);
+    }
+
+    return response.data.webViewLink || `https://drive.google.com/file/d/${fileId}/view?usp=sharing`;
+  } catch (error: any) {
+    const errMessage = error?.response?.data?.error_description || error?.message || "Google Drive upload failed";
+    console.error("[GDrive Error]", errMessage);
+    if (String(errMessage).includes("invalid_grant") || String(errMessage).includes("expired or revoked")) {
+      throw new Error("Google Drive authorization expired (invalid_grant). The GOOGLE_REFRESH_TOKEN in .env has expired and needs to be renewed.");
+    }
+    throw new Error(errMessage);
+  }
 }

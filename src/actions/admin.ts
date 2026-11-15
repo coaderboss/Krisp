@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import nodemailer from "nodemailer";
 import { AppStatus } from "@prisma/client";
 import { transporter } from "@/lib/mail";
+import { sendPushNotification, broadcastToRole, broadcastToAll } from "@/lib/push";
 
 // Guard: Regular Executives & Admin
 async function requireAdmin() {
@@ -168,13 +169,38 @@ export async function updateApplicationStatus(applicationId: string, status: App
     // If the student has finished the pipeline (or rejected), clear their active slot automatically
     const isFinished = status === "COMPLETED" || status === "REJECTED";
     
-    await prisma.application.update({
+    const updated = await prisma.application.update({
       where: { id: applicationId },
       data: { 
         status,
         weeklySlotId: isFinished ? null : undefined // Disconnect slot ONLY if finished
       },
+      select: { userId: true }
     });
+
+    // 🟢 PUSH NOTIFICATION TRIGGER: Notify candidate in real time
+    if (updated?.userId) {
+      let notifTitle = "📋 Application Status Updated";
+      let notifBody = `Your application status has been moved to ${status}.`;
+
+      if (status === "SHORTLISTED") {
+        notifTitle = "🎉 Application Shortlisted!";
+        notifBody = "Congratulations! You have been shortlisted for the Cyber Bulletin editorial round.";
+      } else if (status === "SCREENING_DONE") {
+        notifTitle = "🎙️ Screening Complete / Slot Assigned!";
+        notifBody = "Your editorial interview screening is complete. Check your Student Portal for briefing details.";
+      } else if (status === "COMPLETED") {
+        notifTitle = "🏆 Bulletin Episode Completed!";
+        notifBody = "Your session recording has been finalized and recorded. Thank you for contributing!";
+      }
+
+      sendPushNotification(updated.userId, {
+        title: notifTitle,
+        body: notifBody,
+        url: "/dashboard"
+      }).catch(err => console.error("[Push] Status push notification failed:", err));
+    }
+
     revalidatePath("/admin");
     revalidatePath("/");
     return { success: true };
@@ -529,6 +555,15 @@ export async function createClubEvent(title: string, description: string, eventT
     await prisma.clubEvent.create({
       data: { title, description, eventType, eventDate }
     });
+
+    // 🟢 PUSH NOTIFICATION TRIGGER: Broadcast to all club members
+    const formattedDate = new Date(eventDate).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    broadcastToAll({
+      title: "📅 New Club Event Scheduled!",
+      body: `'${title}' has been scheduled for ${formattedDate}. Check the Schedule Matrix on your dashboard.`,
+      url: "/dashboard"
+    }).catch(err => console.error("[Push] Event creation broadcast failed:", err));
+
     revalidatePath("/admin");
     return { success: true, message: "Event scheduled successfully." };
   } catch (error) {
@@ -546,6 +581,14 @@ export async function startAttendanceSession(eventId: string) {
       update: { isActive: true, secretCode },
       create: { eventId, title: "Live Session", date: new Date(), secretCode, isActive: true },
     });
+
+    // 🟢 PUSH NOTIFICATION TRIGGER: Alert students to check in
+    broadcastToRole("STUDENT", {
+      title: "⚡ Live Event Attendance Open!",
+      body: `Attendance check-in is now live. Enter code '${secretCode}' or open the scanner terminal.`,
+      url: "/dashboard"
+    }).catch(err => console.error("[Push] Event attendance broadcast failed:", err));
+
     return { success: true, data: session };
   } catch (error) {
     return { error: "Failed to start session." };

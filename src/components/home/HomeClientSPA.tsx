@@ -654,6 +654,11 @@ export default function HomeClientSPA({
                   Club Home
                 </button>
               </li>
+              <li>
+                <Link href="/privacy" className="hover:text-blue-600 transition-colors">
+                  Privacy Policy &amp; Charter
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -677,8 +682,12 @@ export default function HomeClientSPA({
 
         </div>
 
-        <div className="text-center pt-6 pb-6 text-[11px] sm:text-xs font-bold text-slate-400">
-          &copy; {new Date().getFullYear()} Cybersecurity Club, UIET CSJM University Kanpur. All rights reserved.
+        <div className="text-center pt-6 pb-6 text-[11px] sm:text-xs font-bold text-slate-400 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+          <span>&copy; {new Date().getFullYear()} Cybersecurity Club, UIET CSJM University Kanpur. All rights reserved.</span>
+          <span className="hidden sm:inline">•</span>
+          <Link href="/privacy" className="hover:text-blue-600 transition-colors underline underline-offset-2">
+            Privacy Policy &amp; Governance
+          </Link>
         </div>
       </footer>
 

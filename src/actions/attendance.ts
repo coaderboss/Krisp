@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import crypto from "crypto";
+import { broadcastToRole } from "@/lib/push";
 
 // 🟢 SECURITY GUARD ADDED
 async function requireAdminGuard() {
@@ -52,6 +53,14 @@ export async function createAttendanceSession(data: { title: string; date: Date;
         isActive: true
       }
     });
+
+    // 🟢 PUSH NOTIFICATION TRIGGER: Broadcast to all active students
+    broadcastToRole("STUDENT", {
+      title: "⚡ Live Attendance Terminal Active!",
+      body: `Attendance is now live for '${data.title}'. Open your portal to scan QR or enter code.`,
+      url: "/dashboard"
+    }).catch(err => console.error("[Push] Attendance launch broadcast failed:", err));
+
     revalidatePath("/admin");
     return { success: true, data: session };
   } catch (error) {

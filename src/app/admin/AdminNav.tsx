@@ -1,11 +1,24 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, Radio, SlidersHorizontal } from "lucide-react";
+import { getPendingRequests } from "@/actions/requests";
 
 export default function AdminNav() {
   const pathname = usePathname();
+  const [pendingCount, setPendingCount] = useState<number>(0);
+
+  useEffect(() => {
+    let isMounted = true;
+    getPendingRequests().then((res) => {
+      if (isMounted && res?.success && res.data) {
+        setPendingCount(res.data.length);
+      }
+    }).catch(() => {});
+    return () => { isMounted = false; };
+  }, [pathname]);
 
   // Hide navigation on dedicated admin login screen
   if (pathname?.includes("/admin/login")) {
@@ -69,6 +82,11 @@ export default function AdminNav() {
                   <span className="text-xs sm:text-sm font-black tracking-tight truncate block">
                     {item.label}
                   </span>
+                  {item.href === "/admin/dashboard" && pendingCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-amber-400 text-slate-900 shadow-sm animate-bounce">
+                      {pendingCount}
+                    </span>
+                  )}
                   {item.isActive && (
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 animate-pulse"></span>
                   )}
