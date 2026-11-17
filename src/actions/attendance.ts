@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import crypto from "crypto";
 import { broadcastToRole } from "@/lib/push";
+import { enforceActionRateLimit } from "@/lib/ratelimit";
 
 // 🟢 SECURITY GUARD ADDED
 async function requireAdminGuard() {
@@ -123,6 +124,12 @@ export async function markStudentAttendance(sessionId: string, payload: string) 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { isBlacklisted: true, accountStatus: true } });
   if (user?.isBlacklisted || user?.accountStatus !== "ACTIVE") {
     return { error: "Your account is suspended. You cannot mark attendance." };
+  }
+
+  // 🟢 SECURITY RATE-LIMIT: Max 6 attempts per 60s per user (Stops code guessing & brute force)
+  const rateLimitCheck = await enforceActionRateLimit(`att_${userId}`, 6, 60);
+  if (!rateLimitCheck.success) {
+    return { error: rateLimitCheck.error };
   }
 
   // 🟢 OPTIMIZATION 3: Check memory cache first (valid for 5 seconds) to reduce DB load by 99%

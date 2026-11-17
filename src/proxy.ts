@@ -18,7 +18,7 @@ if (redisUrl && redisToken) {
   });
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
   // EXCEPTION: Always allow Next.js internal static files, APIs, and images to pass immediately.

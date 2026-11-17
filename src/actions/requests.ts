@@ -12,7 +12,7 @@ async function requireSupremeAdmin() {
     throw new Error("Authentication required.");
   }
 
-  const isSuperEmail = session.user.email === "admin@csjmu.ac.in";
+  const isSuperEmail = Boolean(process.env.ADMIN_EMAIL && session.user.email === process.env.ADMIN_EMAIL);
   const isSuperRole = session.user.role === "CLUB_ADMIN";
 
   if (!isSuperRole && !isSuperEmail) {
@@ -41,7 +41,7 @@ export async function submitReviewRequest(actionType: string, payload: any) {
   }
 
   const isExecutive = session.user.role === "EXECUTIVE";
-  const isAdmin = session.user.role === "CLUB_ADMIN" || session.user.email === "admin@csjmu.ac.in";
+  const isAdmin = session.user.role === "CLUB_ADMIN" || Boolean(process.env.ADMIN_EMAIL && session.user.email === process.env.ADMIN_EMAIL);
 
   if (!isExecutive && !isAdmin) {
     return { error: "Access Denied: Only authorized executives can submit review requests." };

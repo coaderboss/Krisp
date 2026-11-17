@@ -64,6 +64,7 @@ model User {
   formResponses     FormResponse[]
   attendanceRecords AttendanceRecord[]
   pushSubscriptions PushSubscription[]
+  submissionTags    SubmissionTag[]
 
   // 🟢 P1 SCALABILITY FIX: Fast executive directory & clearance scanning
   @@index([role, isApproved])
@@ -125,6 +126,8 @@ model FormQuestion {
   
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+
+  @@index([formId, orderIndex])
 }
 
 // General responses for any club event or form
@@ -139,6 +142,8 @@ model FormResponse {
   submittedAt DateTime @default(now())
 
   @@unique([formId, userId]) // Limits to 1 submission per form per user
+  @@index([formId, submittedAt(sort: Desc)])
+  @@index([userId])
 }
 
 enum FieldType {
@@ -178,6 +183,7 @@ model Application {
   @@index([status, appliedAt])
   @@index([weeklySlotId])
   @@index([userId])
+  @@index([appliedAt(sort: Desc)])
 }
 
 // Weekly Slot Management
@@ -327,4 +333,28 @@ model PushSubscription {
   p256dh    String
   auth      String
   createdAt DateTime @default(now())
+}
+
+// ==========================================
+// SUBMISSIONS VAULT: PERSONAL MARKUP SYSTEM
+// ==========================================
+
+enum TagColor {
+  GREEN
+  YELLOW
+  RED
+}
+
+model SubmissionTag {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submissionId String
+  color        TagColor
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([userId, submissionId])
+  @@index([userId, submissionId])
+  @@index([userId])
 }

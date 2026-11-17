@@ -16,7 +16,10 @@ export const metadata: Metadata = {
   description: "Official Student Portal",
   manifest: "/manifest.json", 
   icons: {
-    icon: "/logo.png",
+    icon: [
+      { url: "/logo.webp", type: "image/webp" },
+      { url: "/logo.png", type: "image/png" },
+    ],
     apple: "/logo.png",
   },
 };

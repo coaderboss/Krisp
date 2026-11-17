@@ -39,7 +39,7 @@ export default function Navbar() {
         <Link href="/" className="flex items-center gap-2 sm:gap-3 group min-w-0 shrink">
           <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-2xl clay-pill p-1 flex items-center justify-center shrink-0 shadow-md overflow-hidden bg-white/80 group-hover:scale-105 transition-transform">
             <Image
-              src="/cyberpng.png"
+              src="/cyberpng.webp"
               alt="Cybersecurity Club UIET Logo"
               width={44}
               height={44}

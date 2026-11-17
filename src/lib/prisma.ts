@@ -4,6 +4,14 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
+// 🟢 FIX: Invalidate cached Prisma instance if newer models (like submissionTag) are missing
+if (globalForPrisma.prisma && !(globalForPrisma.prisma as any).submissionTag) {
+  try {
+    (globalForPrisma.prisma as any).$disconnect?.().catch(() => {});
+  } catch (e) {}
+  globalForPrisma.prisma = undefined;
+}
+
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({

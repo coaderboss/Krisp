@@ -35,8 +35,16 @@ export async function fetchTeamData() {
 
 // 2. Change User Role & Approval Status
 export async function changeUserAccess(userId: string, newRole: "STUDENT" | "EXECUTIVE" | "CLUB_ADMIN", isApproved: boolean) {
-  await requireAdmin();
+  const session = await requireAdmin();
   try {
+    if (userId === session.user.id && newRole !== "CLUB_ADMIN") {
+      return { error: "Security Alert: You cannot remove your own administrator rights." };
+    }
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+    if (target?.email === process.env.ADMIN_EMAIL && newRole !== "CLUB_ADMIN") {
+      return { error: "Security Alert: Root administrator role cannot be altered." };
+    }
+
     await prisma.user.update({
       where: { id: userId },
       data: { 

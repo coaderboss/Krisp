@@ -8,6 +8,7 @@ import { sendVerificationEmail } from "@/lib/mail";
 import { sendTwoFactorTokenEmail } from "@/lib/mail";
 import crypto from "crypto";
 import { transporter } from "@/lib/mail";
+import { enforceActionRateLimit } from "@/lib/ratelimit";
 
 export async function registerStudent(formData: FormData) {
   const name = formData.get("name") as string;
@@ -200,6 +201,12 @@ export async function sendPasswordResetLink(formData: FormData) {
     const email = formData.get("email") as string;
     if (!email) return { error: "Email address is required." };
 
+    // 🟢 SECURITY RATE-LIMIT: Max 3 password reset attempts per 5 minutes per email (Stops email flooding)
+    const rateLimitCheck = await enforceActionRateLimit(`reset_${email.toLowerCase().trim()}`, 3, 300);
+    if (!rateLimitCheck.success) {
+      return { error: rateLimitCheck.error };
+    }
+
     // 1. Locate User
     const user = await prisma.user.findUnique({ where: { email } });
     
@@ -226,8 +233,9 @@ export async function sendPasswordResetLink(formData: FormData) {
     const resetUrl = `${appUrl}/reset-password?token=${resetToken}`;
 
     // 5. Production SMTP Dispatch
+    const senderEmail = process.env.GMAIL_EMAIL || process.env.EMAIL_USER || process.env.ADMIN_EMAIL;
     const mailOptions = {
-      from: `"CyberKrisp Security" <${process.env.EMAIL_USER}>`,
+      from: `"CyberKrisp Security" <${senderEmail}>`,
       to: email,
       subject: "Action Required: Reset Your Password",
       html: `

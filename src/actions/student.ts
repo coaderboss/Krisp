@@ -4,6 +4,23 @@ import prisma from "@/lib/prisma";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import { uploadFileToDrive } from "@/lib/gdrive";
+import { enforceActionRateLimit } from "@/lib/ratelimit";
+
+// 🟢 P0 SECURITY HARDENING: O(1) Whitelist for File Uploads (Malware & XSS Protection)
+const ALLOWED_EXTENSIONS = new Set([
+  "pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "zip", "txt", "csv", "pptx"
+]);
+
+const ALLOWED_MIME_PREFIXES = [
+  "application/pdf",
+  "image/",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument",
+  "application/zip",
+  "application/x-zip-compressed",
+  "text/plain",
+  "text/csv"
+];
 
 export async function getStudentDashboardData() {
   const session = await auth();
@@ -133,6 +150,12 @@ export async function submitStudentForm(formData: FormData) {
     return { error: "Your account is currently suspended. Access denied." };
   }
 
+  // 🟢 SECURITY RATE-LIMIT: Max 5 submissions per 60s per user (Stops spam & drive quota exhaustion)
+  const rateLimitCheck = await enforceActionRateLimit(`form_sub_${session.user.id}`, 5, 60);
+  if (!rateLimitCheck.success) {
+    return { error: rateLimitCheck.error };
+  }
+
   // 🟢 SECURITY GUARD: Validate Form Status & Master Flag Server-Side
   const targetForm = await prisma.form.findUnique({ where: { id: formId } });
   if (!targetForm || !targetForm.isActive) {
@@ -161,6 +184,23 @@ export async function submitStudentForm(formData: FormData) {
       const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
       if (value.size > MAX_FILE_SIZE) {
         return { error: `Upload Failed: File '${value.name}' exceeds the strict 5MB limit.` };
+      }
+
+      // 🟢 P0 SECURITY FIX: O(1) Whitelist check for extension & MIME (Executable & Script Prevention)
+      const fileNameParts = value.name.split(".");
+      const extension = fileNameParts.length > 1 ? fileNameParts.pop()!.toLowerCase().trim() : "";
+      if (!ALLOWED_EXTENSIONS.has(extension)) {
+        return { 
+          error: `Upload Failed: File '${value.name}' has an unsupported file format ('.${extension || "unknown"}'). Allowed formats: PDF, PNG, JPG, DOCX, ZIP, PPTX.` 
+        };
+      }
+
+      const mimeType = (value.type || "").toLowerCase().trim();
+      const isMimeAllowed = !mimeType || mimeType === "application/octet-stream" || ALLOWED_MIME_PREFIXES.some(prefix => mimeType.startsWith(prefix));
+      if (!isMimeAllowed) {
+        return { 
+          error: `Upload Failed: File '${value.name}' has an unauthorized MIME type (${mimeType}).` 
+        };
       }
 
       try {
