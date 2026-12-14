@@ -1,25 +1,26 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { motion } from "framer-motion";
 import { 
   Users, 
   Shield, 
   UserCheck, 
   Clock, 
   UserMinus, 
-  UserX, 
   Database, 
   CheckCircle, 
   XCircle, 
   Trash2,
   Search,
-  Sparkles,
-  ShieldAlert,
-  ArrowRight
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight
 } from "lucide-react";
-import { fetchTeamData, changeUserAccess } from "@/actions/team";
+import { fetchTeamDirectoryPage, changeUserAccess } from "@/actions/team";
 import { toggleUserBlacklist, deleteUser } from "@/actions/admin";
-import { motion, AnimatePresence } from "framer-motion";
+import { useAdminUI } from "@/components/admin/AdminUIProvider";
+import { AdminSkeletonGrid, SubTabPillBar, type SubTabOption } from "@/components/admin/MotionPrimitives";
 
 type UserData = {
   isBlacklisted?: boolean;
@@ -30,194 +31,227 @@ type UserData = {
   isApproved: boolean;
   createdAt: Date;
   accountStatus?: string;
+  rollNumber?: string | null;
+  department?: string | null;
 };
 
+const PAGE_SIZE = 20;
+
 export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount?: (count: number) => void }) {
+  const { notify, confirmDialog } = useAdminUI();
   const [subTab, setSubTab] = useState<"ACTIVE" | "PENDING" | "ALL">("ACTIVE");
-  const [loading, setLoading] = useState<string>("init");
+  const [initialLoading, setInitialLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [loadingIds, setLoadingIds] = useState<Set<string>>(() => new Set());
   const [users, setUsers] = useState<UserData[]>([]);
+  const [counts, setCounts] = useState({ activeCount: 0, pendingCount: 0, totalCount: 0 });
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [filteredCount, setFilteredCount] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
-  const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
-  function notify(text: string, type: "success" | "error" = "success") {
-    setMessage({ text, type });
-    setTimeout(() => setMessage(null), 4500);
-  }
-
-  // --- FETCH ALL DATA ON LOAD ---
   useEffect(() => {
-    loadUsers();
-  }, []);
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
 
-  async function loadUsers() {
-    setLoading("init");
+  const addLoadingId = (id: string) =>
+    setLoadingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+
+  const removeLoadingId = (id: string) =>
+    setLoadingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+
+  const loadUsers = useCallback(async (background = false) => {
+    if (background) setIsRefreshing(true);
+    else setInitialLoading(true);
     try {
-      const res = await fetchTeamData();
-      if (res.success && res.data) {
+      const res = await fetchTeamDirectoryPage({
+        page,
+        pageSize: PAGE_SIZE,
+        search: subTab === "ALL" ? debouncedSearch : "",
+        tab: subTab,
+      });
+      if (res?.success && res.data) {
         setUsers(res.data);
-        const pending = res.data.filter((u: any) => u.role === "EXECUTIVE" && !u.isApproved).length;
-        if (onUpdatePendingCount) onUpdatePendingCount(pending);
-      } else if (res.error) {
+        if (res.meta) {
+          setTotalPages(res.meta.totalPages);
+          setFilteredCount(res.meta.filteredCount);
+          setCounts(res.meta.counts);
+          onUpdatePendingCount?.(res.meta.counts.pendingCount);
+        }
+      } else if (res?.error) {
         notify(res.error, "error");
       }
     } catch {
       notify("Failed to fetch user database.", "error");
     } finally {
-      setLoading("");
+      setInitialLoading(false);
+      setIsRefreshing(false);
     }
-  }
+  }, [debouncedSearch, notify, onUpdatePendingCount, page, subTab]);
+
+  // --- FETCH PAGINATED DIRECTORY ---
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) loadUsers(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadUsers]);
 
   // --- ACTIONS ---
   async function handleAccessChange(userId: string, role: "STUDENT" | "EXECUTIVE" | "CLUB_ADMIN", isApproved: boolean) {
-    setLoading(userId);
+    addLoadingId(userId);
     try {
       const res = await changeUserAccess(userId, role, isApproved);
-      if (res.success) {
-        const updatedUsers = users.map(u => u.id === userId ? { ...u, role, isApproved } : u);
-        setUsers(updatedUsers);
-        const pending = updatedUsers.filter(u => u.role === "EXECUTIVE" && !u.isApproved).length;
-        if (onUpdatePendingCount) onUpdatePendingCount(pending);
+      if (res?.success) {
         notify(res.message || "User authorization updated successfully!");
+        await loadUsers(true);
       } else {
-        notify(res.error || "Action failed.", "error");
+        notify(res?.error || "Action failed.", "error");
       }
     } catch {
       notify("Network error while updating access", "error");
     } finally {
-      setLoading("");
+      removeLoadingId(userId);
     }
   }
 
   async function handleBlacklist(userId: string, currentStatus: boolean) {
-    setLoading(userId);
+    if (!currentStatus) {
+      const ok = await confirmDialog({
+        title: "Suspend & Blacklist User?",
+        description: "They will lose access to the portal immediately until reinstated.",
+        confirmLabel: "Suspend User",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    addLoadingId(userId);
     try {
       const res = await toggleUserBlacklist(userId, !currentStatus);
-      if (res.success) {
-        setUsers(users.map(u => u.id === userId ? { ...u, isBlacklisted: !currentStatus } : u));
+      if (res?.success) {
+        setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, isBlacklisted: !currentStatus } : u)));
         notify(res.message || "User account access status updated!");
       } else {
-        notify(res.error || "Action failed", "error");
+        notify(res?.error || "Action failed", "error");
       }
     } catch {
       notify("Network error while updating blacklist status", "error");
     } finally {
-      setLoading("");
+      removeLoadingId(userId);
     }
   }
 
   async function handleDelete(userId: string) {
-    if (!confirm("Are you sure you want to permanently delete this user? All their submissions and records will be deleted.")) return;
-    setLoading(userId);
+    const ok = await confirmDialog({
+      title: "Permanently Delete User?",
+      description: "All their submissions and system records will be permanently removed.",
+      confirmLabel: "Delete Permanently",
+      tone: "danger",
+    });
+    if (!ok) return;
+    addLoadingId(userId);
     try {
       const res = await deleteUser(userId);
-      if (res.success) {
-        const updatedUsers = users.filter(u => u.id !== userId);
-        setUsers(updatedUsers);
-        const pending = updatedUsers.filter(u => u.role === "EXECUTIVE" && !u.isApproved).length;
-        if (onUpdatePendingCount) onUpdatePendingCount(pending);
+      if (res?.success) {
         notify("User permanently deleted from system registry.");
+        await loadUsers(true);
       } else {
-        notify(res.error || "Failed to delete user.", "error");
+        notify(res?.error || "Failed to delete user.", "error");
       }
     } catch {
       notify("Network error while deleting user", "error");
     } finally {
-      setLoading("");
+      removeLoadingId(userId);
     }
   }
 
-  // Categorize Data for UI
-  const activeTeam = users.filter(u => (u.role === "EXECUTIVE" && u.isApproved) || u.role === "CLUB_ADMIN");
-  const pendingApprovals = users.filter(u => u.role === "EXECUTIVE" && !u.isApproved);
-  const filteredAllUsers = users.filter(u => {
-    const s = searchTerm.toLowerCase();
-    return u.name.toLowerCase().includes(s) || u.email.toLowerCase().includes(s) || u.role.toLowerCase().includes(s);
-  });
+  const activeTeam = users;
+  const pendingApprovals = users;
+  const filteredAllUsers = users;
 
-  if (loading === "init") {
-    return (
-      <div className="clay-card p-12 text-center flex flex-col items-center justify-center space-y-3">
-        <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center text-blue-600 animate-spin shadow-inner">
-          <Users className="w-6 h-6" />
-        </div>
-        <h4 className="text-sm font-black text-[#0F2547] uppercase tracking-wider">Loading Access &amp; Identity Registry</h4>
-        <p className="text-xs text-slate-500 font-medium">Fetching active team, pending executive applicants and student directory...</p>
-      </div>
-    );
+  if (initialLoading) {
+    return <AdminSkeletonGrid cards={3} />;
   }
 
+  const teamTabs: SubTabOption<"ACTIVE" | "PENDING" | "ALL">[] = [
+    { key: "ACTIVE", label: `Active Team (${counts.activeCount})`, icon: Users },
+    {
+      key: "PENDING",
+      label: "Approvals",
+      icon: Clock,
+      badgeCount: counts.pendingCount,
+      badgeTone: "amber",
+    },
+    { key: "ALL", label: `Directory (${counts.totalCount})`, icon: Database },
+  ];
+
   return (
-    <section className="clay-card p-5 sm:p-7 space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300 border border-white shadow-md">
-      
-      {/* Toast Notification */}
-      {message && (
-        <div className={`p-4 rounded-2xl text-xs sm:text-sm font-bold text-center border shadow-md transition-all ${
-          message.type === "success" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-red-50 text-red-800 border-red-200"
-        }`}>
-          {message.text}
-        </div>
-      )}
-
+    <motion.section
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22 }}
+      className="saas-card p-5 sm:p-7 space-y-6"
+    >
       {/* Header & Sub-Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-blue-200/50 pb-4 gap-4">
-        <div>
-          <span className="clay-badge-blue px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest mb-1.5 inline-block">
-            Identity &amp; Governance
-          </span>
-          <h2 className="text-xl sm:text-2xl font-black text-[#0F2547]">Team &amp; Access Control</h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">Manage executive permissions, review pending core-team promotions, and inspect the registry.</p>
+      <div className="flex flex-col gap-4 border-b border-slate-200/70 pb-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <span className="clay-badge-blue px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest mb-1.5 inline-block">
+              Identity &amp; Governance
+            </span>
+            <h2 className="text-xl sm:text-2xl font-black text-[#0F2547]">Team &amp; Access Control</h2>
+            <p className="text-xs text-slate-500 font-medium mt-0.5">Manage executive permissions, review pending core-team promotions, and inspect the registry.</p>
+          </div>
         </div>
-        
-        {/* Sub-tab pills */}
-        <div className="flex bg-white/70 p-1.5 rounded-2xl border border-white shadow-inner w-full md:w-auto overflow-x-auto no-scrollbar shrink-0 gap-1">
-          <button 
-            onClick={() => setSubTab("ACTIVE")} 
-            className={`flex-1 md:flex-none px-4 py-2 text-xs uppercase tracking-wider font-black rounded-xl transition-all text-center whitespace-nowrap shrink-0 ${
-              subTab === "ACTIVE" 
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25" 
-                : "text-slate-600 hover:text-blue-600 hover:bg-white"
-            }`}
-          >
-            Active Team ({activeTeam.length})
-          </button>
-          
-          <button 
-            onClick={() => setSubTab("PENDING")} 
-            className={`flex-1 md:flex-none px-4 py-2 text-xs uppercase tracking-wider font-black rounded-xl transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
-              subTab === "PENDING" 
-                ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-md shadow-amber-500/25" 
-                : "text-slate-600 hover:text-amber-600 hover:bg-white"
-            }`}
-          >
-            <span>Approvals</span>
-            {pendingApprovals.length > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                subTab === "PENDING" ? "bg-white text-amber-800" : "bg-amber-500 text-white animate-pulse"
-              }`}>
-                {pendingApprovals.length}
-              </span>
-            )}
-          </button>
 
-          <button 
-            onClick={() => setSubTab("ALL")} 
-            className={`flex-1 md:flex-none px-4 py-2 text-xs uppercase tracking-wider font-black rounded-xl transition-all text-center whitespace-nowrap shrink-0 ${
-              subTab === "ALL" 
-                ? "bg-gradient-to-r from-slate-800 to-slate-900 text-white shadow-md shadow-slate-800/30" 
-                : "text-slate-600 hover:text-slate-900 hover:bg-white"
-            }`}
-          >
-            System Directory ({users.length})
-          </button>
-        </div>
+        <SubTabPillBar
+          layoutGroupId="team-tabs"
+          options={teamTabs}
+          activeKey={subTab}
+          onChange={(tab) => {
+            setSubTab(tab);
+            setPage(1);
+          }}
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => loadUsers(true)}
+              disabled={isRefreshing}
+              title="Refresh team directory"
+              aria-label="Refresh team directory"
+              className="px-3 py-2 text-xs font-bold text-slate-600 hover:text-blue-600 hover:bg-white rounded-xl transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-blue-600" : ""}`} />
+              <span className="hidden sm:inline text-[11px] font-extrabold">Refresh</span>
+            </button>
+          }
+        />
       </div>
 
       {/* ======================================================== */}
       {/* SUB-TAB 1: ACTIVE CORE TEAM                              */}
       {/* ======================================================== */}
       {subTab === "ACTIVE" && (
-        <div className="space-y-3.5 animate-in fade-in">
-          {activeTeam.map(user => (
+        <div className="space-y-3.5">
+          {activeTeam.map(user => {
+            const isBusy = loadingIds.has(user.id);
+            return (
             <div 
               key={user.id} 
               className="clay-pill p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border border-white hover:-translate-y-0.5 transition-all shadow-sm"
@@ -232,7 +266,7 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="font-black text-sm sm:text-base text-[#0F2547]">{user.name}</h4>
+                    <h4 className="font-black text-sm sm:text-base text-[#0F2547]">{user.name || "Unnamed Member"}</h4>
                     {user.role === 'CLUB_ADMIN' ? (
                       <span className="clay-badge-amber text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
                         Supreme Admin
@@ -240,6 +274,11 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
                     ) : (
                       <span className="bg-purple-100 text-purple-700 border border-purple-200 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
                         Executive Member
+                      </span>
+                    )}
+                    {user.isBlacklisted && (
+                      <span className="bg-red-100 text-red-700 border border-red-300 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
+                        BLOCKED
                       </span>
                     )}
                   </div>
@@ -250,16 +289,27 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
               {/* Cannot demote the Supreme Admin (You) */}
               {user.role !== 'CLUB_ADMIN' && (
                 <button 
-                  onClick={() => handleAccessChange(user.id, "STUDENT", true)} 
-                  disabled={loading === user.id}
-                  className="clay-btn w-full sm:w-auto px-4 py-2 text-xs font-black text-red-600 hover:bg-red-50 flex items-center justify-center gap-1.5 border-red-100"
+                  onClick={async () => {
+                    const ok = await confirmDialog({
+                      title: "Revoke Executive Clearance?",
+                      description: `Demote ${user.name || user.email} back to Student clearance?`,
+                      confirmLabel: "Revoke Clearance",
+                      tone: "warning",
+                    });
+                    if (ok) {
+                      handleAccessChange(user.id, "STUDENT", true);
+                    }
+                  }} 
+                  disabled={isBusy}
+                  className="clay-btn w-full sm:w-auto px-4 py-2 text-xs font-black text-red-600 hover:bg-red-50 flex items-center justify-center gap-1.5 border-red-100 disabled:opacity-50"
                 >
                   <UserMinus className="w-4 h-4" /> 
-                  <span>{loading === user.id ? "Updating..." : "Revoke to Student"}</span>
+                  <span>{isBusy ? "Updating..." : "Revoke to Student"}</span>
                 </button>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -267,9 +317,11 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
       {/* SUB-TAB 2: PENDING EXECUTIVE APPROVALS                   */}
       {/* ======================================================== */}
       {subTab === "PENDING" && (
-        <div className="space-y-4 animate-in fade-in">
+        <div className="space-y-4">
           {pendingApprovals.length > 0 ? (
-            pendingApprovals.map(user => (
+            pendingApprovals.map(user => {
+              const isBusy = loadingIds.has(user.id);
+              return (
               <div 
                 key={user.id} 
                 className="clay-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border border-amber-200 bg-amber-50/20 shadow-md"
@@ -279,7 +331,7 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
                     <Clock className="w-6 h-6" />
                   </div>
                   <div>
-                    <h4 className="font-black text-sm sm:text-base text-[#0F2547]">{user.name}</h4>
+                    <h4 className="font-black text-sm sm:text-base text-[#0F2547]">{user.name || "Unnamed Applicant"}</h4>
                     <p className="text-xs text-slate-500 font-medium break-all sm:break-normal">{user.email}</p>
                     <span className="inline-block text-[10px] font-black text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md mt-1 uppercase tracking-wider">
                       Executive Promotion Requested
@@ -290,27 +342,34 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button 
                     onClick={() => handleAccessChange(user.id, "EXECUTIVE", true)} 
-                    disabled={loading === user.id}
-                    className="clay-btn-primary flex-1 sm:flex-none px-4 py-2.5 text-xs font-black flex items-center justify-center gap-1.5 shadow-md"
+                    disabled={isBusy}
+                    className="clay-btn-primary flex-1 sm:flex-none px-4 py-2.5 text-xs font-black flex items-center justify-center gap-1.5 shadow-md disabled:opacity-50"
                   >
                     <CheckCircle className="w-4 h-4" />
-                    <span>{loading === user.id ? "Processing..." : "Approve Executive"}</span>
+                    <span>{isBusy ? "Processing..." : "Approve Executive"}</span>
                   </button>
                   <button 
-                    onClick={() => {
-                      if(confirm("Reject this executive promotion? The user will remain a verified student.")) {
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: "Reject Executive Promotion?",
+                        description: "The user will remain a verified Student without executive permissions.",
+                        confirmLabel: "Reject Request",
+                        tone: "warning",
+                      });
+                      if (ok) {
                         handleAccessChange(user.id, "STUDENT", true);
                       }
                     }} 
-                    disabled={loading === user.id}
-                    className="clay-btn flex-1 sm:flex-none px-4 py-2.5 text-xs font-black text-red-600 hover:bg-red-50 flex items-center justify-center gap-1.5 border-red-100"
+                    disabled={isBusy}
+                    className="clay-btn flex-1 sm:flex-none px-4 py-2.5 text-xs font-black text-red-600 hover:bg-red-50 flex items-center justify-center gap-1.5 border-red-100 disabled:opacity-50"
                   >
                     <XCircle className="w-4 h-4" /> 
                     <span>Reject</span>
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           ) : (
             <div className="clay-inset p-12 rounded-3xl text-center space-y-3">
               <div className="w-14 h-14 rounded-2xl bg-white shadow-inner flex items-center justify-center text-slate-300 mx-auto">
@@ -329,11 +388,11 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
       {/* SUB-TAB 3: ALL USERS DIRECTORY                          */}
       {/* ======================================================== */}
       {subTab === "ALL" && (
-        <div className="space-y-4 animate-in fade-in">
+        <div className="space-y-4">
           
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="text-xs font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-              <Database className="w-4 h-4 text-blue-500" /> System Registry ({filteredAllUsers.length} of {users.length} Users)
+              <Database className="w-4 h-4 text-blue-500" /> System Registry ({filteredCount} of {counts.totalCount} Users)
             </h3>
             
             {/* Search Input */}
@@ -341,7 +400,7 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input 
                 type="text" 
-                placeholder="Search registry by name, email..." 
+                placeholder="Search name, email, roll, dept..." 
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="clay-input w-full pl-9 pr-4 py-2 text-xs font-bold"
@@ -350,14 +409,16 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
           </div>
           
           <div className="max-h-[550px] overflow-y-auto space-y-2.5 pr-1 no-scrollbar">
-            {filteredAllUsers.map(user => (
+            {filteredAllUsers.map(user => {
+              const isBusy = loadingIds.has(user.id);
+              return (
               <div 
                 key={user.id} 
                 className="clay-pill p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:-translate-y-0.5 transition-all shadow-sm"
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="font-black text-sm text-[#0F2547] truncate">{user.name}</h4>
+                    <h4 className="font-black text-sm text-[#0F2547] truncate">{user.name || "Unnamed User"}</h4>
                     <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
                       user.isBlacklisted 
                         ? 'bg-red-100 text-red-700 border border-red-300 animate-pulse' 
@@ -380,8 +441,8 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
                     <>
                       <button 
                         onClick={() => handleBlacklist(user.id, user.isBlacklisted || false)} 
-                        disabled={loading === user.id} 
-                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border ${
+                        disabled={isBusy} 
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border disabled:opacity-50 ${
                           user.isBlacklisted 
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' 
                             : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
@@ -392,8 +453,9 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
 
                       <button 
                         onClick={() => handleDelete(user.id)} 
-                        disabled={loading === user.id} 
-                        className="p-2 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 border border-red-100 transition-colors" 
+                        disabled={isBusy}
+                        aria-label="Delete user permanently"
+                        className="p-2 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 border border-red-100 transition-colors disabled:opacity-50" 
                         title="Delete User Completely"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -402,7 +464,8 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {filteredAllUsers.length === 0 && (
               <div className="clay-soft-blue p-8 text-center rounded-2xl text-xs font-bold text-slate-500">
@@ -413,6 +476,32 @@ export default function TeamTab({ onUpdatePendingCount }: { onUpdatePendingCount
         </div>
       )}
 
-    </section>
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+          <span className="text-xs font-bold text-slate-500">
+            Page <strong className="text-[#0F2547]">{page}</strong> of <strong className="text-[#0F2547]">{totalPages}</strong> ({filteredCount} total)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1 || isRefreshing}
+              className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" /> Prev
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || isRefreshing}
+              className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+            >
+              Next <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+    </motion.section>
   );
 }

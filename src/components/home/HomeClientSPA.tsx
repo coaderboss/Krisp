@@ -8,7 +8,8 @@ import {
   Shield, Users, Play, Tv, ArrowRight, BrainCircuit,
   Compass, Calendar, Layers, ExternalLink, GraduationCap,
   Building2, Quote, Flame, Terminal, QrCode, Sparkles,
-  CheckCircle2, Globe, Check, Radio, Award, Activity
+  CheckCircle2, Globe, Check, Radio, Award, Activity,
+  Smartphone, Download, BellRing, Zap, WifiOff
 } from "lucide-react";
 import InitiativeSPA from "@/components/home/InitiativeSPA";
 
@@ -81,6 +82,51 @@ export default function HomeClientSPA({
   
   // SPA View state: Main landing page ("HOME") vs Deep Video Presenter Program ("PRESENTER")
   const [activeView, setActiveView] = useState<"HOME" | "PRESENTER">("HOME");
+
+  // PWA Install Prompt State
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [isAppInstalled, setIsAppInstalled] = useState(false);
+  const [isIOSDevice, setIsIOSDevice] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone;
+      if (isStandalone) setIsAppInstalled(true);
+
+      const userAgent = window.navigator.userAgent.toLowerCase();
+      setIsIOSDevice(/iphone|ipad|ipod/.test(userAgent));
+
+      const handleBeforeInstall = (e: Event) => {
+        e.preventDefault();
+        setDeferredInstallPrompt(e);
+      };
+
+      window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.addEventListener("appinstalled", () => {
+        setIsAppInstalled(true);
+        setDeferredInstallPrompt(null);
+      });
+
+      return () => {
+        window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      };
+    }
+  }, []);
+
+  const handleTriggerInstall = async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setIsAppInstalled(true);
+        setDeferredInstallPrompt(null);
+      }
+    } else if (isIOSDevice) {
+      alert("📱 To Install on iPhone / iPad:\n\n1. Tap the Share button (⎋) at the bottom of Safari.\n2. Scroll down and tap 'Add to Home Screen' (➕).\n3. Tap 'Add' in the top right corner.\n\nNow launch CyberKrisp directly from your home screen!");
+    } else {
+      alert("To install this app on your device:\nIn your browser menu (⋮ or ⋯), click 'Install CyberKrisp' or 'Add to Home Screen'.");
+    }
+  };
 
   // Sync state with URL hash (e.g. /#bulletins) safely on client side
   useEffect(() => {
@@ -553,6 +599,114 @@ export default function HomeClientSPA({
                     <p className="text-xs text-slate-400">Keep an eye out! New workshop and club registrations will appear here soon.</p>
                   </div>
                 )}
+              </div>
+            </section>
+
+            {/* 6.5. PWA NATIVE APP EXPERIENCE HUB */}
+            <section className="pt-20 sm:pt-24 px-3 sm:px-6 lg:px-10 xl:px-14 w-full max-w-[1600px] mx-auto">
+              <div className="clay-card p-6 sm:p-10 md:p-12 lg:p-14 rounded-[36px] sm:rounded-[44px] border-2 border-white/95 shadow-[inset_0px_-10px_20px_rgba(0,0,0,0.03),_10px_10px_30px_rgba(200,208,230,0.5)] relative overflow-hidden bg-gradient-to-br from-white via-[#F4F8FD] to-[#E9F2FD]">
+                
+                {/* Ethereal Glow Background */}
+                <div className="absolute top-0 right-0 w-[450px] h-[450px] bg-gradient-to-br from-blue-400/15 via-indigo-400/10 to-transparent rounded-full blur-[80px] pointer-events-none translate-x-1/4 -translate-y-1/4" />
+                <div className="absolute bottom-0 left-0 w-[350px] h-[350px] bg-gradient-to-tr from-emerald-400/15 via-teal-300/10 to-transparent rounded-full blur-[70px] pointer-events-none -translate-x-1/4 translate-y-1/4" />
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center relative z-10">
+                  
+                  {/* Left Column: Visual Mockup / Badge */}
+                  <div className="lg:col-span-5 flex flex-col items-center justify-center text-center space-y-4">
+                    <div className="relative group">
+                      <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-white p-3.5 shadow-xl border-4 border-white/90 clay-card flex items-center justify-center group-hover:scale-105 transition-transform">
+                        <Image src="/cyberpng.png" alt="CyberKrisp Icon" width={110} height={110} className="w-full h-full object-contain" />
+                      </div>
+                      <span className="absolute -top-2.5 -right-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
+                        <Zap className="w-3 h-3 text-amber-200" /> PWA 2.0
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-xl sm:text-2xl font-black text-[#0F2547]">CyberKrisp Official App</h3>
+                      <p className="text-xs font-bold text-slate-500">Universal Progressive Web App (iOS, Android & PC)</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                      <span>Instant Install</span> • <span>Zero Storage</span> • <span>Offline Ready</span>
+                    </div>
+                  </div>
+
+                  {/* Right Column: Value Proposition & Action Button */}
+                  <div className="lg:col-span-7 space-y-6 text-left">
+                    <div className="space-y-2">
+                      <span className="bg-blue-100 text-blue-800 text-[10px] sm:text-xs font-black uppercase tracking-wider px-3 py-1 rounded-full border border-blue-200 inline-flex items-center gap-1.5 shadow-xs">
+                        <Smartphone className="w-3.5 h-3.5 text-blue-600" /> Add to Home Screen
+                      </span>
+                      <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-[#0F2547] tracking-tight leading-tight">
+                        Install CyberKrisp for 1-Tap Access & Priority Alerts
+                      </h2>
+                      <p className="text-xs sm:text-sm text-slate-600 font-medium leading-relaxed">
+                        No App Store or Play Store downloads needed. Install directly to your device home screen for lightning-fast launch, live attendance check-ins, and real-time shortlist push notifications.
+                      </p>
+                    </div>
+
+                    {/* 3 Irresistible Perks */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="clay-inset p-3.5 rounded-2xl space-y-1 bg-white/70">
+                        <div className="flex items-center gap-1.5 text-blue-700 font-black text-xs">
+                          <Zap className="w-3.5 h-3.5 text-blue-600 shrink-0" /> 1-Tap Launch
+                        </div>
+                        <p className="text-[11px] text-slate-500 font-semibold leading-snug">
+                          No typing URLs. Launches full-screen like a native app.
+                        </p>
+                      </div>
+
+                      <div className="clay-inset p-3.5 rounded-2xl space-y-1 bg-white/70">
+                        <div className="flex items-center gap-1.5 text-emerald-700 font-black text-xs">
+                          <BellRing className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> Priority Alerts
+                        </div>
+                        <p className="text-[11px] text-slate-500 font-semibold leading-snug">
+                          Instant push alerts when shortlisted or live codes drop.
+                        </p>
+                      </div>
+
+                      <div className="clay-inset p-3.5 rounded-2xl space-y-1 bg-white/70">
+                        <div className="flex items-center gap-1.5 text-indigo-700 font-black text-xs">
+                          <WifiOff className="w-3.5 h-3.5 text-indigo-600 shrink-0" /> Campus Offline
+                        </div>
+                        <p className="text-[11px] text-slate-500 font-semibold leading-snug">
+                          Cached schedules & guidelines work on spotty Wi-Fi.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Action Buttons */}
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
+                      {isAppInstalled ? (
+                        <div className="clay-card bg-emerald-50 border-2 border-emerald-200 px-6 py-3.5 rounded-2xl flex items-center gap-2.5 text-emerald-800 font-black text-xs sm:text-sm shadow-xs">
+                          <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                          <span>App is Installed & Active on this Device</span>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={handleTriggerInstall}
+                          className="clay-btn-primary px-7 py-3.5 rounded-2xl text-xs sm:text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-lg hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-blue-200" />
+                          <span>{isIOSDevice ? "Install on iPhone / iPad" : "Install Official App (1-Click)"}</span>
+                        </button>
+                      )}
+
+                      <Link
+                        href="/login"
+                        className="bg-white hover:bg-slate-50 text-[#0F2547] border-2 border-slate-200 px-6 py-3.5 rounded-2xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 shadow-xs cursor-pointer"
+                      >
+                        <span>Access Student Portal</span>
+                        <ArrowRight className="w-4 h-4 text-slate-400" />
+                      </Link>
+                    </div>
+
+                  </div>
+
+                </div>
+
               </div>
             </section>
 

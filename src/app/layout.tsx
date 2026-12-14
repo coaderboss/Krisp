@@ -49,8 +49,8 @@ export default async function RootLayout({
           <main className="w-full min-h-[calc(100vh-120px)] overflow-x-clip">
             {children}
           </main>
-          {/* 🟢 FLOATING PUSH NOTIFICATION WIDGET (Only for authenticated users) */}
-          {session?.user && <PushSubscriber />}
+          {/* 🟢 SMART DYNAMIC ALERT & PWA HUB */}
+          <PushSubscriber />
         </Providers>
       </body>
     </html>

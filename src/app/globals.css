@@ -42,7 +42,7 @@
 }
 
 @layer components {
-  /* Authentic 3D Claymorphism Surfaces */
+  /* Authentic 3D Claymorphism Surfaces (transform transition removed to prevent Framer Motion spring clash) */
   .clay-card {
     background: linear-gradient(145deg, #FFFFFF 0%, #EEF5FD 100%);
     border-radius: 28px;
@@ -52,7 +52,7 @@
       -8px -8px 20px rgba(255, 255, 255, 0.95),
       inset 3px 3px 6px rgba(255, 255, 255, 0.9),
       inset -4px -5px 10px rgba(37, 99, 235, 0.07);
-    transition: transform 0.22s ease, box-shadow 0.22s ease;
+    transition: box-shadow 0.22s ease, border-color 0.22s ease;
   }
 
   .clay-soft-blue {
@@ -64,7 +64,7 @@
       -8px -8px 20px rgba(255, 255, 255, 0.95),
       inset 3px 3px 6px rgba(255, 255, 255, 0.9),
       inset -4px -5px 10px rgba(37, 99, 235, 0.07);
-    transition: transform 0.22s ease, box-shadow 0.22s ease;
+    transition: box-shadow 0.22s ease, border-color 0.22s ease;
   }
 
   .clay-navy {
@@ -163,5 +163,41 @@
     border-radius: 20px;
     border: 1.5px solid rgba(255, 255, 255, 0.9);
     box-shadow: 6px 8px 16px rgba(15, 37, 71, 0.06), -4px -4px 12px rgba(255, 255, 255, 0.95), inset 2px 2px 4px rgba(255, 255, 255, 0.9);
+  }
+
+  /* Precision Light-First SaaS Workspace Primitives */
+  .admin-canvas-daylight {
+    background:
+      radial-gradient(900px 420px at 8% -4%, rgba(37, 99, 235, 0.08), transparent 65%),
+      radial-gradient(700px 380px at 95% 2%, rgba(99, 102, 241, 0.07), transparent 60%),
+      #F7F9FC;
+  }
+
+  .admin-canvas-pearl {
+    background:
+      radial-gradient(900px 420px at 10% 0%, rgba(14, 165, 233, 0.08), transparent 65%),
+      radial-gradient(700px 380px at 90% 4%, rgba(16, 185, 129, 0.06), transparent 60%),
+      #F4F7FB;
+  }
+
+  .saas-card {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(226, 232, 240, 0.95);
+    border-radius: 22px;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.04),
+      0 10px 28px -12px rgba(15, 37, 71, 0.08);
+    backdrop-filter: blur(10px);
+  }
+
+  @keyframes admin-shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+
+  .shimmer-block {
+    background: linear-gradient(90deg, #eef2f7 25%, #f8fafc 50%, #eef2f7 75%);
+    background-size: 200% 100%;
+    animation: admin-shimmer 1.4s ease-in-out infinite;
   }
 }

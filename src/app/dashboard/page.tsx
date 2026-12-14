@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import InstructionThemeCard from "@/components/shared/InstructionThemeCard";
+import type { InstructionTheme } from "@/components/admin/forms/types";
 import { 
   BookOpen, 
   BellRing, 
@@ -57,29 +59,9 @@ import { getActiveSessionForStudent, markStudentAttendance } from "@/actions/att
 import { signOut } from "next-auth/react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Html5Qrcode } from "html5-qrcode";
+import { sanitizeHtmlContent } from "@/lib/sanitize";
 
-// 🟢 SECURITY: Robust Zero-Dependency Client-Side XSS Sanitizer
-const DOMPurify = {
-  sanitize: (html: string) => {
-    if (!html) return "";
-    if (typeof window === 'undefined') return html; // SSR fallback
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const elements = doc.querySelectorAll('*');
-    for (let i = 0; i < elements.length; i++) {
-      const el = elements[i];
-      if (['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'META', 'STYLE', 'LINK', 'BASE'].includes(el.tagName)) {
-        el.remove(); continue;
-      }
-      const attrs = el.attributes;
-      for (let j = attrs.length - 1; j >= 0; j--) {
-        if (attrs[j].name.toLowerCase().startsWith('on') || attrs[j].value.toLowerCase().includes('javascript:')) {
-          el.removeAttribute(attrs[j].name);
-        }
-      }
-    }
-    return doc.body.innerHTML;
-  }
-}; 
+const DOMPurify = { sanitize: sanitizeHtmlContent }; 
 
 // Detailed 6-Phase Cybersecurity Pathway Data
 const cyberRoadmap = [
@@ -212,6 +194,12 @@ export default function StudentDashboard() {
   const [roadmapDetailTab, setRoadmapDetailTab] = useState<"CURRICULUM" | "TOOLS" | "MILESTONE" | "CERT">("CURRICULUM");
   const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<Record<string, string>>({});
+  const [formDraftValues, setFormDraftValues] = useState<Record<string, string>>({});
+  const [optionUsageByForm, setOptionUsageByForm] = useState<Record<string, Record<string, Record<string, number>>>>({});
+  const [clubAnnouncement, setClubAnnouncement] = useState<{ isMaintenanceMode: boolean; text: string }>({
+    isMaintenanceMode: false,
+    text: "",
+  });
 
   // Attendance States
   const [attendanceCode, setAttendanceCode] = useState("");
@@ -387,13 +375,32 @@ export default function StudentDashboard() {
     try {
       const res = await getStudentDashboardData();
       if (res.success) {
+        const formsList = res.activeForms || [];
         setData({
-          activeForms: res.activeForms || [],
+          activeForms: formsList,
           mainApp: res.mainApp || null,
           otherResponses: res.otherResponses || []
         });
+        if (res.optionUsageByForm) setOptionUsageByForm(res.optionUsageByForm);
+        if (res.clubAnnouncement) setClubAnnouncement(res.clubAnnouncement);
         if (res.attendanceRecords) {
           setAttendances(res.attendanceRecords);
+        }
+
+        // Deep-link ?apply=<formId> from QR posters / share links
+        if (typeof window !== "undefined") {
+          const applyId = new URLSearchParams(window.location.search).get("apply");
+          if (applyId) {
+            const matched = formsList.find((f: any) => f.id === applyId);
+            if (matched) {
+              const alreadyDone = matched.isMaster
+                ? Boolean(res.mainApp)
+                : Boolean((res.otherResponses || []).some((r: any) => r?.formId === matched.id));
+              if (!alreadyDone) {
+                handleApplyClick(matched);
+              }
+            }
+          }
         }
       }
 
@@ -491,6 +498,8 @@ export default function StudentDashboard() {
   const handleApplyClick = (form: any) => {
     setSelectedForm(form);
     setDeclarationAccepted(false);
+    setFormDraftValues({});
+    setSelectedFiles({});
     
     let skipInstructions = false;
     if (form.instructionText) {
@@ -666,6 +675,29 @@ export default function StudentDashboard() {
       {/* ========================================================= */}
       {currentView === "DASHBOARD" && (
         <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
+          {(clubAnnouncement.isMaintenanceMode || clubAnnouncement.text) && (
+            <div
+              className={`p-4 rounded-2xl border flex items-start gap-3 shadow-xs ${
+                clubAnnouncement.isMaintenanceMode
+                  ? "bg-amber-50 border-amber-300 text-amber-950"
+                  : "bg-blue-50/90 border-blue-200 text-blue-950"
+              }`}
+            >
+              <AlertTriangle
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  clubAnnouncement.isMaintenanceMode ? "text-amber-600" : "text-blue-600"
+                }`}
+              />
+              <div className="text-xs font-bold leading-relaxed">
+                {clubAnnouncement.isMaintenanceMode && (
+                  <span className="uppercase tracking-wider font-black text-amber-800 block mb-0.5">
+                    Maintenance Mode Active — Form submissions are temporarily paused
+                  </span>
+                )}
+                {clubAnnouncement.text && <span>{clubAnnouncement.text}</span>}
+              </div>
+            </div>
+          )}
           
           {/* ======================================================== */}
           {/* DUAL OPERATIONAL DECK: CALENDAR MATRIX & ATTENDANCE      */}
@@ -1640,79 +1672,30 @@ export default function StudentDashboard() {
         <div className="max-w-4xl mx-auto animate-in slide-in-from-right-4 duration-300">
           {(() => {
             const { theme, blocks } = getInstructionData();
-            const currentTheme = theme || "classic";
-            
+            const currentTheme = (theme || "classic") as InstructionTheme;
+
             return (
-              <div className={`p-8 sm:p-10 transition-all duration-500 space-y-6 relative overflow-hidden
-                 ${currentTheme === 'classic' ? 'bg-white rounded-[32px] border border-slate-200 shadow-xl' : ''}
-                 ${currentTheme === 'cyber' ? 'bg-[#0a0f1a] rounded-none border border-emerald-900/50 shadow-[0_0_30px_rgba(16,185,129,0.05)] font-mono text-emerald-50' : ''}
-                 ${currentTheme === 'clay' ? 'bg-[#eef2f6] rounded-[40px] shadow-[12px_12px_24px_#d1d9e2,-12px_-12px_24px_#ffffff] border-[3px] border-white/60' : ''}
-               `}>
-                <div className="relative z-10 space-y-6">
-                  <div className={`text-center mb-8 pb-8 ${currentTheme === 'cyber' ? 'border-b border-emerald-900/50' : currentTheme === 'clay' ? 'border-b-2 border-white' : 'border-b border-slate-100'}`}>
-                    <div className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center mb-4 ${currentTheme === 'cyber' ? 'bg-emerald-900/30 text-emerald-500 border border-emerald-500/30' : currentTheme === 'clay' ? 'bg-[#eef2f6] shadow-[4px_4px_8px_#d1d9e2,-4px_-4px_8px_#ffffff] text-blue-600' : 'bg-blue-50 text-blue-600 shadow-inner border border-blue-100'}`}>
-                      <FileText className="w-8 h-8" />
-                    </div>
-                    <h2 className={`text-2xl sm:text-3xl font-extrabold ${currentTheme === 'cyber' ? 'text-emerald-400' : currentTheme === 'clay' ? 'text-blue-900' : 'text-[#0F2547]'}`}>Official Program Guidelines</h2>
-                    <p className={`text-xs font-semibold mt-2 ${currentTheme === 'cyber' ? 'text-emerald-600' : 'text-slate-500'}`}>Please read these instructions before proceeding to the application form.</p>
-                  </div>
-
-                  {blocks.length === 0 ? (
-                    <div className={`text-center py-8 text-xs font-bold ${currentTheme === 'cyber' ? 'text-emerald-800' : 'text-slate-400'}`}>No instructions specified for this form.</div>
-                  ) : (
-                    <div className="space-y-6">
-                      {blocks.map((block: any, idx: number) => {
-                        if (block.type === 'h3') return <h3 key={idx} className={`text-xl sm:text-2xl font-extrabold pb-3 ${currentTheme === 'cyber' ? 'text-emerald-400 border-b border-emerald-900/50 drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]' : currentTheme === 'clay' ? 'text-blue-900 border-b-2 border-white' : 'text-[#0F2547] border-b border-slate-100'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content)}} />;
-                        if (block.type === 'p') return <p key={idx} className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-600 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content)}} />;
-                        if (block.type === 'bullet') return (
-                          <div key={idx} className="flex gap-3 items-start pl-1 mt-1">
-                            <div className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1.5 ${currentTheme === 'cyber' ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : currentTheme === 'clay' ? 'bg-blue-400 shadow-[inset_1px_1px_3px_rgba(0,0,0,0.2)]' : 'bg-blue-500'}`}></div>
-                            <p className={`text-sm leading-relaxed ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content)}} />
-                          </div>
-                        );
-                        if (block.type === 'number') {
-                          const numIndex = blocks.slice(0, idx).filter((b: any) => b.type === 'number').length + 1;
-                          return (
-                            <div key={idx} className="flex gap-3 items-start mt-1">
-                              <div className={`w-7 h-7 flex items-center justify-center shrink-0 font-black text-xs
-                                ${currentTheme === 'classic' ? 'rounded-lg bg-blue-50 text-blue-700 border border-blue-100 shadow-sm' : ''}
-                                ${currentTheme === 'cyber' ? 'rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800' : ''}
-                                ${currentTheme === 'clay' ? 'rounded-xl bg-[#eef2f6] text-blue-600 shadow-[4px_4px_8px_#d1d9e2,-4px_-4px_8px_#ffffff] border border-white/50' : ''}
-                              `}>{numIndex}</div>
-                              <p className={`text-sm leading-relaxed mt-1 ${currentTheme === 'cyber' ? 'text-emerald-200/80 font-medium' : currentTheme === 'clay' ? 'text-slate-500 font-bold' : 'text-slate-700 font-medium'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content)}} />
-                            </div>
-                          );
-                        }
-                        if (block.type === 'alert') return (
-                          <div key={idx} className={`p-5 flex gap-3 mt-4 
-                            ${currentTheme === 'classic' ? 'bg-amber-50 rounded-xl border border-amber-100' : ''}
-                            ${currentTheme === 'cyber' ? 'bg-red-950/20 rounded-none border-l-2 border-red-500/50' : ''}
-                            ${currentTheme === 'clay' ? 'bg-[#eef2f6] shadow-[inset_6px_6px_12px_#d1d9e2,inset_-6px_-6px_12px_#ffffff] rounded-2xl border border-white/40' : ''}
-                          `}>
-                            <AlertTriangle className={`w-5 h-5 shrink-0 ${currentTheme === 'cyber' ? 'text-red-500 drop-shadow-[0_0_5px_rgba(239,68,68,0.8)]' : currentTheme === 'clay' ? 'text-amber-600' : 'text-amber-500'}`}/>
-                            <p className={`text-[11px] sm:text-xs font-bold leading-relaxed ${currentTheme === 'cyber' ? 'text-red-300/80' : currentTheme === 'clay' ? 'text-amber-900' : 'text-amber-800'}`} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(block.content)}} />
-                          </div>
-                        );
-                        return null;
-                      })}
-                    </div>
-                  )}
-
-                  <div className={`pt-8 mt-8 flex justify-end ${currentTheme === 'cyber' ? 'border-t border-emerald-900/50' : currentTheme === 'clay' ? 'border-t-2 border-white' : 'border-t border-slate-200'}`}>
-                    <button 
+              <InstructionThemeCard
+                theme={currentTheme}
+                blocks={blocks}
+                footer={
+                  <div className="flex justify-end">
+                    <button
                       onClick={() => setCurrentView("FORM")}
-                      className={`px-8 py-3.5 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95 ${
-                        currentTheme === 'cyber' ? 'bg-emerald-500 text-slate-900 shadow-[0_0_15px_#10b981] hover:bg-emerald-400' : 
-                        currentTheme === 'clay' ? 'bg-[#eef2f6] text-blue-700 shadow-[6px_6px_12px_#d1d9e2,-6px_-6px_12px_#ffffff] border border-white hover:text-blue-800' : 
-                        'clay-btn-primary shadow-lg'
+                      className={`px-8 py-3.5 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95 rounded-2xl cursor-pointer ${
+                        currentTheme === "cyber"
+                          ? "bg-emerald-500 text-slate-900 shadow-[0_0_15px_#10b981] hover:bg-emerald-400"
+                          : currentTheme === "clay"
+                          ? "bg-[#eef2f6] text-blue-700 shadow-[6px_6px_12px_#d1d9e2,-6px_-6px_12px_#ffffff] border border-white hover:text-blue-800"
+                          : "clay-btn-primary shadow-lg"
                       }`}
                     >
                       <span>Acknowledge &amp; Proceed to Form</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   </div>
-                </div>
-              </div>
+                }
+              />
             );
           })()}
         </div>
@@ -1728,9 +1711,53 @@ export default function StudentDashboard() {
             <p className="text-xs text-slate-500 font-semibold mt-1 leading-relaxed">{selectedForm.description}</p>
           </div>
 
-          <form onSubmit={handleFormSubmit} className="space-y-6">
+          <form
+            onSubmit={handleFormSubmit}
+            onChange={(e) => {
+              const target = e.target;
+              if (
+                !(
+                  target instanceof HTMLInputElement ||
+                  target instanceof HTMLSelectElement ||
+                  target instanceof HTMLTextAreaElement
+                )
+              ) {
+                return;
+              }
+              const rawName = target.name || "";
+              if (!rawName) return;
+              const cleanName = rawName.endsWith("[]") ? rawName.slice(0, -2) : rawName;
+              if (target instanceof HTMLInputElement && target.type === "file") return;
+              if (target instanceof HTMLInputElement && target.type === "checkbox") {
+                const formEl = e.currentTarget;
+                const checkedVals = Array.from(formEl.querySelectorAll<HTMLInputElement>(`input[name="${CSS.escape(rawName)}"]:checked`)).map((el) => el.value);
+                setFormDraftValues((prev) => ({ ...prev, [cleanName]: checkedVals.join(", ") }));
+              } else {
+                setFormDraftValues((prev) => ({ ...prev, [cleanName]: target.value }));
+              }
+            }}
+            className="space-y-6"
+          >
             {selectedForm.questions?.map((field: any) => {
               if (!field?.id) return null;
+
+              const rule = field.conditionalRule as { dependsOnFieldLabel?: string; operator?: string; value?: string } | null | undefined;
+              if (rule && rule.dependsOnFieldLabel) {
+                const currentDepVal = (formDraftValues[rule.dependsOnFieldLabel] || "").trim().toLowerCase();
+                const expectedVal = (rule.value || "").trim().toLowerCase();
+                const matches = rule.operator === "not_equals" ? currentDepVal !== expectedVal : currentDepVal === expectedVal;
+                if (!matches) return null;
+              }
+
+              if (field.fieldType === "SECTION_HEADER") {
+                return (
+                  <div key={field.id} className="pt-4 pb-1 border-t border-blue-200/60">
+                    <h3 className="text-base font-black text-[#0F2547]">{field.fieldLabel}</h3>
+                    {field.placeholder && <p className="text-xs text-slate-500 font-medium mt-0.5">{field.placeholder}</p>}
+                  </div>
+                );
+              }
+
               return (
                 <div key={field.id} className="space-y-2">
                   <label className="block text-xs font-black text-[#0F2547] uppercase tracking-wider">
@@ -1746,6 +1773,42 @@ export default function StudentDashboard() {
                       className="clay-input w-full px-4 py-3 text-xs font-bold" 
                       placeholder={field.placeholder || "Type your response..."} 
                     />
+                  )}
+
+                  {field.fieldType === "LONG_TEXT" && (
+                    <textarea
+                      name={field.fieldLabel}
+                      required={field.isRequired}
+                      maxLength={field.maxLength || undefined}
+                      rows={4}
+                      className="clay-input w-full px-4 py-3 text-xs font-bold"
+                      placeholder={field.placeholder || "Write detailed response..."}
+                    />
+                  )}
+
+                  {(field.fieldType === "DATE" || field.fieldType === "TIME" || field.fieldType === "URL" || field.fieldType === "PHONE") && (
+                    <input
+                      type={field.fieldType === "DATE" ? "date" : field.fieldType === "TIME" ? "time" : field.fieldType === "URL" ? "url" : "tel"}
+                      name={field.fieldLabel}
+                      required={field.isRequired}
+                      className="clay-input w-full px-4 py-3 text-xs font-bold"
+                      placeholder={field.placeholder || (field.fieldType === "URL" ? "https://..." : field.fieldType === "PHONE" ? "+91 98XXXXXXXX" : "")}
+                    />
+                  )}
+
+                  {field.fieldType === "RATING" && (
+                    <div className="flex flex-wrap gap-2 clay-inset p-3.5 rounded-2xl">
+                      {Array.from({ length: field.maxLength === 10 ? 10 : 5 }).map((_, sIdx) => {
+                        const val = String(sIdx + 1);
+                        const selected = formDraftValues[field.fieldLabel] === val;
+                        return (
+                          <label key={val} className={`cursor-pointer px-3.5 py-2 rounded-xl text-xs font-black border transition-all ${selected ? "bg-blue-600 text-white border-blue-600 shadow-sm" : "bg-white text-slate-700 border-slate-200 hover:border-blue-300"}`}>
+                            <input type="radio" name={field.fieldLabel} value={val} required={field.isRequired} className="sr-only" />
+                            <span>★ {val}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   )}
 
                   {field.fieldType === "NUMBER" && (
@@ -1772,7 +1835,19 @@ export default function StudentDashboard() {
                         className="clay-input w-full px-4 py-3 text-xs font-bold bg-white appearance-none cursor-pointer"
                       >
                         <option value="">Select option...</option>
-                        {field.options?.map((opt: string, i: number) => <option key={i} value={opt}>{opt}</option>)}
+                        {field.options?.map((opt: string, i: number) => {
+                          const cap = Number(field.optionLimits?.[opt]);
+                          const used = optionUsageByForm[selectedForm.id]?.[field.id]?.[opt] || 0;
+                          const isCapped = Number.isFinite(cap) && cap > 0;
+                          const remaining = isCapped ? Math.max(0, cap - used) : null;
+                          const isFull = Boolean(isCapped && used >= cap);
+                          return (
+                            <option key={i} value={opt} disabled={isFull}>
+                              {opt}
+                              {isCapped ? (isFull ? " — FULL (Taken)" : ` — ${remaining} left`) : ""}
+                            </option>
+                          );
+                        })}
                       </select>
                       <ChevronDown className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                     </div>
@@ -1780,17 +1855,33 @@ export default function StudentDashboard() {
 
                   {field.fieldType === "CHECKBOX" && (
                     <div className="space-y-2 clay-inset p-4 rounded-2xl">
-                      {field.options?.map((opt: string, i: number) => (
-                        <label key={i} className="flex items-center gap-2.5 cursor-pointer">
-                          <input 
-                            type={field.isMultiSelect ? "checkbox" : "radio"} 
-                            name={field.isMultiSelect ? `${field.fieldLabel}[]` : field.fieldLabel} 
-                            value={opt} 
-                            className="w-4 h-4 text-blue-600 rounded cursor-pointer" 
-                          />
-                          <span className="text-xs font-bold text-slate-700">{opt}</span>
-                        </label>
-                      ))}
+                      {field.options?.map((opt: string, i: number) => {
+                        const cap = Number(field.optionLimits?.[opt]);
+                        const used = optionUsageByForm[selectedForm.id]?.[field.id]?.[opt] || 0;
+                        const isCapped = Number.isFinite(cap) && cap > 0;
+                        const remaining = isCapped ? Math.max(0, cap - used) : null;
+                        const isFull = Boolean(isCapped && used >= cap);
+                        return (
+                          <label key={i} className={`flex items-center justify-between gap-2.5 ${isFull ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                            <div className="flex items-center gap-2.5">
+                              <input 
+                                type={field.isMultiSelect ? "checkbox" : "radio"} 
+                                name={field.isMultiSelect ? `${field.fieldLabel}[]` : field.fieldLabel} 
+                                value={opt}
+                                disabled={isFull}
+                                required={!field.isMultiSelect && field.isRequired}
+                                className="w-4 h-4 text-blue-600 rounded cursor-pointer disabled:cursor-not-allowed" 
+                              />
+                              <span className="text-xs font-bold text-slate-700">{opt}</span>
+                            </div>
+                            {isCapped && (
+                              <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${isFull ? "bg-red-100 text-red-700" : "bg-blue-50 text-blue-700"}`}>
+                                {isFull ? "FULL" : `${remaining}/${cap} left`}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                   )}
 

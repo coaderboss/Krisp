@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { 
   runAutoQueue, 
   toggleStudentSelection, 
@@ -33,15 +33,68 @@ import {
   LayoutTemplate, 
   Plus, 
   Trash2, 
-  XCircle, 
   Save, 
   Settings, 
-  Link as LinkIcon,
-  Sparkles,
-  Radio,
-  Filter
+  X
 } from "lucide-react";
+import { sanitizeExternalUrl } from "@/lib/sanitize";
 import { motion, AnimatePresence } from "framer-motion";
+import { useAdminUI } from "@/components/admin/AdminUIProvider";
+
+interface MediaLinkItem {
+  id: string;
+  type: "youtube" | "instagram";
+  url: string;
+}
+
+const makeMediaId = () => `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+interface WorkflowUser {
+  id?: string;
+  name?: string | null;
+  email?: string | null;
+}
+
+interface WorkflowApplication {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  user?: WorkflowUser | null;
+  topicInterested?: string | null;
+  topicSummary?: string | null;
+  dynamicData?: string | Record<string, unknown> | null;
+  highlightedData?: string | Record<string, unknown> | null;
+  status: string;
+  appliedAt?: Date | string;
+  weeklySlotId?: string | null;
+}
+
+interface WorkflowSlot {
+  id: string;
+  theme?: string | null;
+  isPublished?: boolean;
+  selectedTrainees?: WorkflowApplication[];
+}
+
+interface WorkflowTabProps {
+  initialSlot: WorkflowSlot;
+  initialApplications?: WorkflowApplication[];
+  onNavigateToComm?: () => void;
+  onRefreshApplications?: (apps: WorkflowApplication[]) => void;
+  onRefreshSlot?: (slot: WorkflowSlot) => void;
+}
+
+function safeParseJsonObj(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw !== "string") return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 
 export default function WorkflowTab({ 
   initialSlot, 
@@ -49,53 +102,86 @@ export default function WorkflowTab({
   onNavigateToComm,
   onRefreshApplications,
   onRefreshSlot
-}: any) {
-  const [slot, setSlot] = useState(initialSlot);
-  const [themeText, setThemeText] = useState(initialSlot?.theme || "");
+}: WorkflowTabProps) {
+  const [slotOverride, setSlotOverride] = useState<WorkflowSlot | null>(null);
+  const { notify } = useAdminUI();
+  const slot = onRefreshSlot ? initialSlot : (slotOverride ?? initialSlot);
+  const [themeDraft, setThemeDraft] = useState<string | null>(null);
+  const themeText = themeDraft ?? slot?.theme ?? "";
   const [filter, setFilter] = useState("ALL");
   const [loading, setLoading] = useState("");
-  const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
-
-  // Sync prop changes
-  useEffect(() => {
-    if (initialSlot) {
-      setSlot(initialSlot);
-      setThemeText(initialSlot.theme || "");
-    }
-  }, [initialSlot]);
 
   // --- ADVANCED PIPELINE STATES ---
   const [searchTerm, setSearchTerm] = useState("");
   const [groupField, setGroupField] = useState<string | null>(null);
+  const [isGroupMenuOpen, setIsGroupMenuOpen] = useState(false);
 
   // --- DYNAMIC MEDIA ENGINE (SPA STATES) ---
   const [isMediaManagerOpen, setIsMediaManagerOpen] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [mediaTitle, setMediaTitle] = useState("Featured Cyber Bulletin Episode");
   const [mediaLimit, setMediaLimit] = useState(1);
-  const [mediaUrls, setMediaUrls] = useState<any[]>([]);
+  const [mediaUrls, setMediaUrls] = useState<MediaLinkItem[]>([]);
   const [tempNewUrl, setTempNewUrl] = useState("");
+  const groupDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const selectedStudents = slot?.selectedTrainees || [];
 
-  function notify(text: string, type: "success" | "error" = "success") {
-    setMessage({ text, type });
-    setTimeout(() => setMessage(null), 4500);
-  }
+  // Keyboard & outside-click dismissal for modals and touch-friendly dropdown
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsMediaManagerOpen(false);
+        setIsPreviewOpen(false);
+        setIsGroupMenuOpen(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (groupDropdownRef.current && !groupDropdownRef.current.contains(e.target as Node)) {
+        setIsGroupMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, []);
 
   // Load Global Media on mount
   useEffect(() => {
+    let active = true;
     async function fetchMedia() {
       try {
         const res = await getGlobalMedia();
-        if (res.success && res.data) {
-          setMediaTitle(res.data.title);
-          setMediaLimit(res.data.limit);
-          try { setMediaUrls(JSON.parse(res.data.urls)); } catch(e){}
+        if (!active) return;
+        if (res?.success && res.data) {
+          setMediaTitle(res.data.title || "Featured Cyber Bulletin Episode");
+          setMediaLimit(Number(res.data.limit) || 1);
+          try {
+            const parsed: unknown = JSON.parse(res.data.urls || "[]");
+            if (Array.isArray(parsed)) {
+              setMediaUrls(
+                parsed
+                  .filter((item): item is { id?: string; type?: string; url: string } => {
+                    return Boolean(item && typeof item === "object" && typeof (item as { url?: unknown }).url === "string");
+                  })
+                  .map((item) => ({
+                    id: item.id || makeMediaId(),
+                    type: item.type === "instagram" ? "instagram" : "youtube",
+                    url: item.url,
+                  }))
+              );
+            }
+          } catch {}
         }
       } catch {}
     }
     fetchMedia();
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function refreshLocalData() {
@@ -105,25 +191,30 @@ export default function WorkflowTab({
         fetchAllApplications()
       ]);
       if (freshSlot) {
-        setSlot(freshSlot);
+        setSlotOverride(freshSlot);
         if (onRefreshSlot) onRefreshSlot(freshSlot);
       }
-      if (freshAppsRes.success && freshAppsRes.data) {
-        const filtered = freshAppsRes.data.filter((a: any) => a.weeklySlotId !== undefined && a.status !== "RECORDED");
+      if (freshAppsRes?.success && freshAppsRes.data) {
+        const filtered = (freshAppsRes.data as WorkflowApplication[]).filter((a) => a.status !== "RECORDED");
         if (onRefreshApplications) onRefreshApplications(filtered);
+      } else {
+        notify(freshAppsRes?.error || "Failed to refresh candidate queue", "error");
       }
-    } catch {}
+    } catch {
+      notify("Network error refreshing workflow state", "error");
+    }
   }
 
   async function handlePublishMedia() {
     setLoading("publish-media");
     try {
-      const res = await updateGlobalMedia(mediaTitle, mediaLimit, JSON.stringify(mediaUrls));
-      if (res.success) {
+      const payload = mediaUrls.map(({ type, url }) => ({ type, url }));
+      const res = await updateGlobalMedia(mediaTitle, mediaLimit, JSON.stringify(payload));
+      if (res?.success) {
         notify(res.message || "Homepage Media Engine updated & published!", "success");
         setIsMediaManagerOpen(false);
       } else {
-        notify(res.error || "Failed to update media settings", "error");
+        notify(res?.error || "Failed to update media settings", "error");
       }
     } catch {
       notify("Network error while updating media", "error");
@@ -134,21 +225,35 @@ export default function WorkflowTab({
 
   function addMediaUrl() {
     if (!tempNewUrl.trim()) return;
-    let type = "link";
-    if (tempNewUrl.includes("youtube.com") || tempNewUrl.includes("youtu.be")) type = "youtube";
-    else if (tempNewUrl.includes("instagram.com")) type = "instagram";
-    setMediaUrls([...mediaUrls, { type, url: tempNewUrl.trim() }]);
+    const safeUrl = sanitizeExternalUrl(tempNewUrl, {
+      allowedHostSuffixes: ["youtube.com", "youtu.be", "instagram.com"],
+    });
+    if (!safeUrl) {
+      notify("Invalid URL: Only HTTPS YouTube or Instagram links are permitted.", "error");
+      return;
+    }
+    if (mediaUrls.some((m) => m.url === safeUrl)) {
+      notify("This media URL is already in the broadcast list.", "error");
+      return;
+    }
+    const hostname = new URL(safeUrl).hostname.toLowerCase();
+    const type: "youtube" | "instagram" = hostname.includes("instagram.com") ? "instagram" : "youtube";
+    setMediaUrls((prev) => [...prev, { id: makeMediaId(), type, url: safeUrl }]);
     setTempNewUrl("");
   }
 
   async function handleAutoQueue() {
+    if (!slot?.id) {
+      notify("Active weekly slot not loaded yet.", "error");
+      return;
+    }
     setLoading("auto-queue");
     try {
-      const res: any = await runAutoQueue(slot.id);
-      if (res.error) {
+      const res = (await runAutoQueue(slot.id)) as { error?: string; count?: number };
+      if (res?.error) {
         notify(res.error, "error");
       } else {
-        notify(`Auto-Queue Successful: ${res.count || 0} candidate(s) shortlisted.`, "success");
+        notify(`Auto-Queue Successful: ${res?.count || 0} candidate(s) shortlisted.`, "success");
         await refreshLocalData();
       }
     } catch {
@@ -159,13 +264,21 @@ export default function WorkflowTab({
   }
 
   async function handleTogglePublish() {
+    if (!slot?.id) {
+      notify("Active weekly slot not loaded yet.", "error");
+      return;
+    }
     setLoading("publish");
     try {
       const newStatus = !slot.isPublished;
-      const res: any = await toggleSlotPublish(slot.id, newStatus);
-      if (res.success) { 
-        setSlot({ ...slot, isPublished: newStatus }); 
-        notify(newStatus ? "Weekly Slot published to Program Home!" : "Weekly Slot revoked from Program Home.", "success"); 
+      const res = (await toggleSlotPublish(slot.id, newStatus)) as { success?: boolean; error?: string };
+      if (res?.success) {
+        const updatedSlot = { ...slot, isPublished: newStatus };
+        setSlotOverride(updatedSlot);
+        if (onRefreshSlot) onRefreshSlot(updatedSlot);
+        notify(newStatus ? "Weekly Slot published to Program Home!" : "Weekly Slot revoked from Program Home.", "success");
+      } else {
+        notify(res?.error || "Failed to update visibility status", "error");
       }
     } catch {
       notify("Failed to toggle publish status", "error");
@@ -175,12 +288,21 @@ export default function WorkflowTab({
   }
 
   async function handleSaveTheme() {
+    if (!slot?.id) {
+      notify("Active weekly slot not loaded yet.", "error");
+      return;
+    }
     setLoading("theme");
     try {
-      const res: any = await updateSlotTheme(slot.id, themeText);
-      if (res.success) { 
-        setSlot({ ...slot, theme: themeText }); 
-        notify("Weekly broadcast theme updated successfully.", "success"); 
+      const res = (await updateSlotTheme(slot.id, themeText)) as { success?: boolean; error?: string };
+      if (res?.success) {
+        const updatedSlot = { ...slot, theme: themeText };
+        setSlotOverride(updatedSlot);
+        setThemeDraft(null);
+        if (onRefreshSlot) onRefreshSlot(updatedSlot);
+        notify("Weekly broadcast theme updated successfully.", "success");
+      } else {
+        notify(res?.error || "Failed to update weekly theme", "error");
       }
     } catch {
       notify("Failed to update theme", "error");
@@ -190,13 +312,17 @@ export default function WorkflowTab({
   }
 
   async function handleToggleSelect(appId: string) {
+    if (!slot?.id) {
+      notify("Active weekly slot not loaded yet.", "error");
+      return;
+    }
     setLoading(appId);
     try {
-      const res: any = await toggleStudentSelection(appId, slot.id);
-      if (res.error) {
+      const res = (await toggleStudentSelection(appId, slot.id)) as { error?: string; message?: string };
+      if (res?.error) {
         notify(res.error, "error");
       } else {
-        notify(res.message || "Candidate slot allocation updated.", "success");
+        notify(res?.message || "Candidate slot allocation updated.", "success");
         await refreshLocalData();
       }
     } catch {
@@ -209,12 +335,12 @@ export default function WorkflowTab({
   async function handleStatusChange(appId: string, status: AppStatus) {
     setLoading(appId);
     try {
-      const res: any = await updateApplicationStatus(appId, status);
-      if (res.success) { 
-        notify(`Application status updated to ${status}.`, "success"); 
+      const res = (await updateApplicationStatus(appId, status)) as { success?: boolean; error?: string };
+      if (res?.success) {
+        notify(`Application status updated to ${status}.`, "success");
         await refreshLocalData();
       } else {
-        notify("Failed to update status", "error");
+        notify(res?.error || "Failed to update status", "error");
       }
     } catch {
       notify("Network error updating status", "error");
@@ -223,60 +349,94 @@ export default function WorkflowTab({
     }
   }
 
-  const applicationsList = initialApplications || [];
+  const applicationsList = useMemo(() => initialApplications || [], [initialApplications]);
 
-  const availableGroupFields = Array.from(new Set(
-    applicationsList.flatMap((app: any) => {
-      try {
-        const data = JSON.parse(app.dynamicData || "{}");
-        return Object.keys(data).filter(k => !k.startsWith("$ACTION") && typeof data[k] !== "object");
-      } catch { return []; }
-    })
-  ));
+  // O(N) single-pass parse & index for group keys, highlights, and search blob
+  const parsedAppsIndex = useMemo(() => {
+    const metaMap = new Map<string, {
+      dynamic: Record<string, unknown>;
+      highlights: Record<string, unknown>;
+      searchBlob: string;
+    }>();
+    const fieldSet = new Set<string>();
 
-  const processedApps = applicationsList.filter((app: any) => {
-    const matchesStatus = filter === "ALL" ? true : app.status === filter;
-    const searchLower = searchTerm.toLowerCase();
-    const userName = app.user?.name || app.name || "";
-    const userEmail = app.user?.email || app.email || "";
-    const matchesSearch = userName.toLowerCase().includes(searchLower) || userEmail.toLowerCase().includes(searchLower) || (app.dynamicData && app.dynamicData.toLowerCase().includes(searchLower));
-    return matchesStatus && matchesSearch;
-  }).sort((a: any, b: any) => {
-    if (a.status === "COMPLETED" && b.status !== "COMPLETED") return 1;
-    if (b.status === "COMPLETED" && a.status !== "COMPLETED") return -1;
-    return new Date(b.appliedAt || 0).getTime() - new Date(a.appliedAt || 0).getTime();
-  });
+    for (const app of applicationsList) {
+      const dynamic = safeParseJsonObj(app.dynamicData);
+      const highlights = safeParseJsonObj(app.highlightedData);
 
-  let groupedApps: Record<string, any[]> = { "All Candidates": processedApps };
-  if (groupField) {
-    groupedApps = {};
-    processedApps.forEach((app: any) => {
-      let val = "Unspecified";
-      try {
-        const data = JSON.parse(app.dynamicData || "{}");
-        if (data[groupField]) val = Array.isArray(data[groupField]) ? data[groupField].join(", ") : String(data[groupField]);
-      } catch {}
-      if (!groupedApps[val]) groupedApps[val] = [];
-      groupedApps[val].push(app);
-    });
-  }
+      for (const k of Object.keys(dynamic)) {
+        if (!k.startsWith("$ACTION") && typeof dynamic[k] !== "object") {
+          fieldSet.add(k);
+        }
+      }
+
+      const userName = String(app.user?.name || app.name || "");
+      const userEmail = String(app.user?.email || app.email || "");
+      const rawDyn = typeof app.dynamicData === "string" ? app.dynamicData : JSON.stringify(dynamic);
+      const topic = String(app.topicInterested || app.topicSummary || "");
+
+      metaMap.set(app.id, {
+        dynamic,
+        highlights,
+        searchBlob: `${userName} ${userEmail} ${topic} ${rawDyn}`.toLowerCase(),
+      });
+    }
+
+    return {
+      metaMap,
+      availableGroupFields: Array.from(fieldSet),
+    };
+  }, [applicationsList]);
+
+  const { metaMap, availableGroupFields } = parsedAppsIndex;
+
+  const processedApps = useMemo(() => {
+    const searchLower = searchTerm.trim().toLowerCase();
+    return applicationsList
+      .filter((app) => {
+        const matchesStatus = filter === "ALL" ? true : app.status === filter;
+        if (!matchesStatus) return false;
+        if (!searchLower) return true;
+        return metaMap.get(app.id)?.searchBlob.includes(searchLower) ?? false;
+      })
+      .sort((a, b) => {
+        if (a.status === "COMPLETED" && b.status !== "COMPLETED") return 1;
+        if (b.status === "COMPLETED" && a.status !== "COMPLETED") return -1;
+        const tsA = new Date(a.appliedAt || 0).getTime();
+        const tsB = new Date(b.appliedAt || 0).getTime();
+        return (Number.isFinite(tsB) ? tsB : 0) - (Number.isFinite(tsA) ? tsA : 0);
+      });
+  }, [applicationsList, filter, metaMap, searchTerm]);
+
+  const groupedApps = useMemo(() => {
+    if (!groupField) return { "All Candidates": processedApps };
+    const buckets: Record<string, WorkflowApplication[]> = {};
+    for (const app of processedApps) {
+      const data = metaMap.get(app.id)?.dynamic || {};
+      const rawVal = data[groupField];
+      const val =
+        rawVal !== undefined && rawVal !== null && rawVal !== ""
+          ? Array.isArray(rawVal)
+            ? rawVal.join(", ")
+            : String(rawVal)
+          : "Unspecified";
+      if (!buckets[val]) buckets[val] = [];
+      buckets[val].push(app);
+    }
+    return buckets;
+  }, [groupField, metaMap, processedApps]);
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300 relative">
-      
-      {/* Toast Alert */}
-      {message && (
-        <div className={`p-4 rounded-2xl text-xs sm:text-sm font-bold text-center border shadow-md transition-all ${
-          message.type === "success" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-red-50 text-red-800 border-red-200"
-        }`}>
-          {message.text}
-        </div>
-      )}
-
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22 }}
+      className="space-y-6 relative"
+    >
       {/* ======================================================== */}
       {/* 1. DYNAMIC MEDIA BROADCASTING ENGINE                     */}
       {/* ======================================================== */}
-      <section className="clay-card p-5 sm:p-7 space-y-5 border border-white shadow-md relative overflow-hidden">
+      <section className="saas-card p-5 sm:p-7 space-y-5 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-blue-100/30 rounded-full blur-3xl pointer-events-none -translate-y-1/2 translate-x-1/3"></div>
         
         <div className="flex flex-col md:flex-row justify-between md:items-center border-b border-blue-200/50 pb-4 gap-4 relative z-10">
@@ -348,7 +508,7 @@ export default function WorkflowTab({
 
             <button 
               onClick={handleAutoQueue} 
-              disabled={loading === "auto-queue"} 
+              disabled={loading === "auto-queue" || !slot} 
               className="clay-btn-primary flex-1 sm:flex-none px-4 py-2.5 text-xs font-black flex items-center justify-center gap-1.5 shadow-md"
             >
               <Zap className="w-3.5 h-3.5 text-amber-300" />
@@ -373,14 +533,14 @@ export default function WorkflowTab({
             <input 
               type="text" 
               value={themeText} 
-              onChange={(e) => setThemeText(e.target.value)} 
+              onChange={(e) => setThemeDraft(e.target.value)} 
               className="clay-input w-full px-4 py-2.5 text-xs sm:text-sm font-extrabold" 
               placeholder="e.g. Advanced Persistent Threats & Zero-Day Vectors" 
             />
           </div>
           <button 
             onClick={handleSaveTheme} 
-            disabled={loading === "theme"} 
+            disabled={loading === "theme" || !slot} 
             className="clay-btn px-5 py-2.5 text-xs font-black shrink-0 hover:text-blue-600"
           >
             {loading === "theme" ? "Saving..." : "Save Theme"}
@@ -419,7 +579,7 @@ export default function WorkflowTab({
                   </div>
                   <div className="clay-inset p-3 rounded-2xl text-xs font-medium text-slate-700">
                     <span className="font-extrabold text-blue-700 uppercase tracking-wider text-[10px] block mb-0.5">Topic:</span>
-                    <span className="font-bold">{trainee.topicInterested}</span>
+                    <span className="font-bold">{trainee.topicInterested || trainee.topicSummary || "Security Briefing"}</span>
                   </div>
                 </div>
               ) : (
@@ -459,24 +619,48 @@ export default function WorkflowTab({
               />
             </div>
 
-            {/* Dynamic Grouping */}
-            <div className="relative group w-full sm:w-auto shrink-0">
-              <button className={`clay-btn w-full sm:w-auto px-4 py-2 text-xs font-bold flex items-center justify-between sm:justify-center gap-2 ${groupField ? "bg-purple-100 text-purple-800 border-purple-200" : ""}`}>
+            {/* Dynamic Grouping (touch & click accessible) */}
+            <div ref={groupDropdownRef} className="relative w-full sm:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsGroupMenuOpen((prev) => !prev)}
+                aria-expanded={isGroupMenuOpen}
+                className={`clay-btn w-full sm:w-auto px-4 py-2 text-xs font-bold flex items-center justify-between sm:justify-center gap-2 ${groupField ? "bg-purple-100 text-purple-800 border-purple-200" : ""}`}
+              >
                 <div className="flex items-center gap-2">
                   <Layers className="w-4 h-4 text-purple-600" />
                   <span>{groupField ? `Group: ${groupField}` : "Group Data"}</span>
                 </div>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
+                <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${isGroupMenuOpen ? "rotate-180" : ""}`} />
               </button>
-              <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200 shadow-xl rounded-2xl p-2 hidden group-hover:block z-50 clay-card">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2 px-2">Group By Field:</p>
-                <button onClick={() => setGroupField(null)} className="w-full text-left px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-xl">Clear Grouping</button>
-                {availableGroupFields.map(field => (
-                  <button key={field as string} onClick={() => setGroupField(field as string)} className="w-full text-left px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-xl truncate">
-                    {field as string}
+              {isGroupMenuOpen && (
+                <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200 shadow-xl rounded-2xl p-2 z-50 clay-card">
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2 px-2">Group By Field:</p>
+                  <button
+                    onClick={() => {
+                      setGroupField(null);
+                      setIsGroupMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-xl"
+                  >
+                    Clear Grouping
                   </button>
-                ))}
-              </div>
+                  {availableGroupFields.map((field) => (
+                    <button
+                      key={field}
+                      onClick={() => {
+                        setGroupField(field);
+                        setIsGroupMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-xs font-bold rounded-xl truncate ${
+                        groupField === field ? "bg-purple-50 text-purple-700" : "text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {field}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -509,7 +693,7 @@ export default function WorkflowTab({
               )}
               
               <div className="space-y-3">
-                {apps.map((app: any, index: number) => {
+                {apps.map((app, index) => {
                   const isSelectedInSlot = app.weeklySlotId === slot?.id;
                   return (
                     <div 
@@ -536,8 +720,7 @@ export default function WorkflowTab({
                         
                         <div className="flex flex-wrap items-center gap-2 mt-1 sm:ml-7">
                           {(() => {
-                            let highlights: Record<string, any> = {};
-                            try { if (app.highlightedData) highlights = JSON.parse(app.highlightedData); } catch (e) {}
+                            const highlights = metaMap.get(app.id)?.highlights || {};
                             const entries = Object.entries(highlights);
                             if (entries.length > 0) {
                               return entries.map(([k, v]) => (
@@ -548,7 +731,7 @@ export default function WorkflowTab({
                             }
                             return (
                               <p className="text-[11px] text-slate-700 bg-white px-2.5 py-1 rounded-xl border border-slate-200 shadow-sm font-medium">
-                                <strong className="text-blue-700 font-extrabold uppercase tracking-wider text-[10px]">Topic:</strong> {app.topicInterested}
+                                <strong className="text-blue-700 font-extrabold uppercase tracking-wider text-[10px]">Topic:</strong> {app.topicInterested || app.topicSummary || "Unspecified"}
                               </p>
                             );
                           })()}
@@ -576,7 +759,8 @@ export default function WorkflowTab({
                             {app.status !== "SCREENING_DONE" && (
                               <button 
                                 onClick={() => handleStatusChange(app.id, "SCREENING_DONE")} 
-                                className="clay-btn px-3 py-2 text-xs font-extrabold text-purple-700 hover:bg-purple-50 flex items-center gap-1" 
+                                disabled={loading === app.id}
+                                className="clay-btn px-3 py-2 text-xs font-extrabold text-purple-700 hover:bg-purple-50 flex items-center gap-1 disabled:opacity-50" 
                                 title="Pass Screening Call"
                               >
                                 <CheckCircle className="w-3.5 h-3.5 text-purple-600" />
@@ -585,7 +769,8 @@ export default function WorkflowTab({
                             )}
                             <button 
                               onClick={() => handleStatusChange(app.id, "COMPLETED")} 
-                              className="clay-btn px-3 py-2 text-xs font-extrabold text-emerald-700 hover:bg-emerald-50 flex items-center gap-1" 
+                              disabled={loading === app.id}
+                              className="clay-btn px-3 py-2 text-xs font-extrabold text-emerald-700 hover:bg-emerald-50 flex items-center gap-1 disabled:opacity-50" 
                               title="Mark Production Completed"
                             >
                               <VideoIcon className="w-3.5 h-3.5 text-emerald-600" />
@@ -601,7 +786,8 @@ export default function WorkflowTab({
                         {app.status !== "WAITING" && app.status !== "COMPLETED" && (
                           <button 
                             onClick={() => handleStatusChange(app.id, "WAITING")} 
-                            className="clay-btn p-2 text-slate-500 hover:bg-slate-100" 
+                            disabled={loading === app.id}
+                            className="clay-btn p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50" 
                             title="Reset candidate back to waiting queue"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
@@ -628,9 +814,26 @@ export default function WorkflowTab({
       {/* ======================================================== */}
       {/* MODAL 1: FULL MEDIA MANAGER                             */}
       {/* ======================================================== */}
-      {isMediaManagerOpen && (
-        <div className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl w-full max-w-3xl clay-card shadow-2xl flex flex-col max-h-[90vh] overflow-hidden border border-white">
+      <AnimatePresence>
+        {isMediaManagerOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Media Broadcasting Configuration"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setIsMediaManagerOpen(false)}
+            className="fixed inset-0 z-[120] bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl w-full max-w-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden border border-slate-200/80"
+            >
             <div className="bg-slate-50 p-6 border-b border-slate-200 flex justify-between items-center shrink-0">
               <div>
                 <h3 className="text-lg font-black text-[#0F2547] flex items-center gap-2">
@@ -639,10 +842,11 @@ export default function WorkflowTab({
                 <p className="text-xs text-slate-500 font-medium mt-0.5">Manage YouTube/Instagram links and display limits on the live portal.</p>
               </div>
               <button 
-                onClick={() => setIsMediaManagerOpen(false)} 
+                onClick={() => setIsMediaManagerOpen(false)}
+                aria-label="Close Media Configuration"
                 className="w-9 h-9 rounded-2xl bg-white border border-slate-200 hover:bg-red-50 hover:text-red-500 flex items-center justify-center transition-colors font-bold shadow-sm"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
             
@@ -694,11 +898,11 @@ export default function WorkflowTab({
               <div className="space-y-2.5">
                 <p className="text-xs font-black text-slate-500 uppercase tracking-wider">Active Broadcast Links ({mediaUrls.length})</p>
                 {mediaUrls.length > 0 ? (
-                  mediaUrls.map((m, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200 group hover:border-blue-300 transition-colors">
+                  mediaUrls.map((m) => (
+                    <div key={m.id} className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200 group hover:border-blue-300 transition-colors">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-8 h-8 rounded-xl bg-white shadow-sm border border-slate-100 flex items-center justify-center shrink-0">
-                          {m.type === "youtube" ? <MonitorPlay className="w-4 h-4 text-red-500"/> : m.type === "instagram" ? <VideoIcon className="w-4 h-4 text-pink-500"/> : <LinkIcon className="w-4 h-4 text-blue-500"/>}
+                          {m.type === "youtube" ? <MonitorPlay className="w-4 h-4 text-red-500"/> : <VideoIcon className="w-4 h-4 text-pink-500"/>}
                         </div>
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-slate-700 truncate">{m.url}</p>
@@ -706,7 +910,8 @@ export default function WorkflowTab({
                         </div>
                       </div>
                       <button 
-                        onClick={() => setMediaUrls(mediaUrls.filter((_, i) => i !== idx))} 
+                        onClick={() => setMediaUrls((prev) => prev.filter((item) => item.id !== m.id))} 
+                        aria-label="Remove media link"
                         className="text-slate-400 hover:text-red-500 p-2 rounded-lg transition-colors"
                       >
                         <Trash2 className="w-4 h-4"/>
@@ -736,16 +941,34 @@ export default function WorkflowTab({
                 <Save className="w-4 h-4"/> {loading === "publish-media" ? "Publishing..." : "Publish to Program Home"}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ======================================================== */}
       {/* MODAL 2: LIVE HOMEPAGE PREVIEW                          */}
       {/* ======================================================== */}
-      {isPreviewOpen && (
-        <div className="fixed inset-0 z-[120] bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-4 sm:p-8 animate-in fade-in">
-          <div className="bg-slate-100 rounded-3xl w-full max-w-5xl h-full max-h-[90vh] flex flex-col overflow-hidden border-4 border-slate-800 shadow-2xl relative">
+      <AnimatePresence>
+        {isPreviewOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Program Home Preview"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setIsPreviewOpen(false)}
+            className="fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-100 rounded-3xl w-full max-w-5xl h-full max-h-[90vh] flex flex-col overflow-hidden border-2 border-slate-300 shadow-2xl relative"
+            >
             <div className="bg-white border-b border-slate-200 p-4 flex justify-between items-center z-40 shrink-0">
               <div className="flex items-center gap-2">
                 <span className="w-3 h-3 rounded-full bg-red-500"></span>
@@ -772,8 +995,8 @@ export default function WorkflowTab({
 
                 {mediaUrls.length > 0 ? (
                   <div className={`grid gap-5 ${mediaLimit === 1 ? 'grid-cols-1 max-w-2xl mx-auto' : mediaLimit === 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'}`}>
-                    {mediaUrls.slice(0, mediaLimit).map((m, idx) => (
-                      <div key={idx} className="aspect-video bg-slate-900 rounded-3xl border-4 border-white shadow-xl relative overflow-hidden flex items-center justify-center group">
+                    {mediaUrls.slice(0, mediaLimit).map((m) => (
+                      <div key={m.id} className="aspect-video bg-slate-900 rounded-3xl border-4 border-white shadow-xl relative overflow-hidden flex items-center justify-center group">
                         <PlaySquare className="w-12 h-12 text-white/80 group-hover:scale-110 transition-transform relative z-10" />
                         <div className="absolute bottom-3 left-3 bg-black/60 backdrop-blur px-2.5 py-1 rounded-lg text-[9px] text-white font-black">{m.type.toUpperCase()}</div>
                       </div>
@@ -786,10 +1009,11 @@ export default function WorkflowTab({
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-    </div>
+    </motion.div>
   );
 }

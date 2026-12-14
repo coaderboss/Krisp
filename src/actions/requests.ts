@@ -1,76 +1,108 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { auth } from "@/auth";
+import { FieldType, FormMode, type Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { sendPushNotification } from "@/lib/push";
+import { sendClubEmail } from "@/lib/mail";
+import { buildBrandedEmailHtml } from "@/lib/emailTemplates";
+import { enforceActionRateLimit } from "@/lib/ratelimit";
+import { recordAuditLog, requireAdminAccess, requireSupremeAdminAccess } from "@/lib/guards";
+import { escapeHtml, isValidEmail, normalizeEmail, sanitizeHtmlContent } from "@/lib/security";
 
-// 🟢 P1 SECURITY FIX: DB Guard ONLY for Supreme Admin
-async function requireSupremeAdmin() {
-  const session = await auth();
-  if (!session?.user) {
-    throw new Error("Authentication required.");
-  }
+const ALLOWED_ACTION_TYPES = new Set([
+  "UPDATE_FORM",
+  "PUBLISH_SLOT",
+  "UPDATE_MAIL_TEMPLATE",
+  "ATTENDANCE_ACCESS",
+  "MASS_BROADCAST_REQUEST",
+]);
 
-  const isSuperEmail = Boolean(process.env.ADMIN_EMAIL && session.user.email === process.env.ADMIN_EMAIL);
-  const isSuperRole = session.user.role === "CLUB_ADMIN";
-
-  if (!isSuperRole && !isSuperEmail) {
-    throw new Error("Security Alert: Only Supreme Admin can perform this action.");
-  }
-
-  // Real-time Database Check to block suspended/blacklisted accounts
-  if (session.user.id) {
-    const dbUser = await prisma.user.findUnique({ 
-      where: { id: session.user.id }, 
-      select: { role: true, isBlacklisted: true } 
-    });
-    if (dbUser?.isBlacklisted) {
-      throw new Error("Security Alert: Supreme Admin access has been revoked or account is suspended.");
-    }
-  }
-
-  return session;
+interface RequestFormFieldPayload {
+  fieldName?: string;
+  fieldLabel?: string;
+  fieldType?: string;
+  options?: string[];
+  isRequired?: boolean;
+  isHighlighted?: boolean;
+  placeholder?: string;
+  maxLength?: number | string | null;
+  wordLimit?: number | string | null;
+  isMultiSelect?: boolean;
+  isTopicField?: boolean;
+  conditionalRule?: Prisma.InputJsonValue;
+  optionLimits?: Prisma.InputJsonValue;
 }
 
-export async function submitReviewRequest(actionType: string, payload: any) {
-  const session = await auth();
-  
-  if (!session?.user) {
-    return { error: "Authentication required to submit review request." };
+interface ReviewRequestPayload {
+  formId?: string;
+  isMaster?: boolean;
+  title?: string;
+  description?: string;
+  instructionText?: string;
+  formMode?: string;
+  hasDeclaration?: boolean;
+  declarationText?: string;
+  fields?: RequestFormFieldPayload[];
+  slotId?: string;
+  template?: string;
+  body?: string;
+  recipients?: Array<{ name?: string; email?: string }>;
+  subject?: string;
+}
+
+export async function submitReviewRequest(actionType: string, payload: unknown) {
+  let ctx;
+  try {
+    ctx = await requireAdminAccess();
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : undefined;
+    return { error: message || "Access Denied: Active executive privileges required." };
   }
 
-  const isExecutive = session.user.role === "EXECUTIVE";
-  const isAdmin = session.user.role === "CLUB_ADMIN" || Boolean(process.env.ADMIN_EMAIL && session.user.email === process.env.ADMIN_EMAIL);
-
-  if (!isExecutive && !isAdmin) {
-    return { error: "Access Denied: Only authorized executives can submit review requests." };
+  if (!ALLOWED_ACTION_TYPES.has(actionType)) {
+    return { error: "Invalid request action type." };
   }
+
+  const rl = await enforceActionRateLimit(`rev_req_${ctx.user.id}`, 15, 60);
+  if (!rl.success) return { error: rl.error };
 
   try {
-    const payloadStr = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const payloadStr = typeof payload === "string" ? payload : JSON.stringify(payload ?? {});
+    if (payloadStr.length > 262144) {
+      return { error: "Request payload exceeds 256KB limit." };
+    }
 
     const createdRequest = await prisma.adminRequest.create({
       data: {
-        executiveId: session.user.id,
+        executiveId: ctx.user.id,
         actionType,
         payload: payloadStr,
-        status: "PENDING"
-      }
+        status: "PENDING",
+      },
     });
 
-    // Notify all Supreme Admins of new inbound request
+    await recordAuditLog({
+      actorId: ctx.user.id,
+      actorEmail: ctx.user.email,
+      actorRole: ctx.user.role,
+      action: "REVIEW_REQUEST_SUBMITTED",
+      targetType: "AdminRequest",
+      targetId: createdRequest.id,
+      metadata: { actionType },
+    });
+
     try {
       const admins = await prisma.user.findMany({
-        where: { role: "CLUB_ADMIN" },
-        select: { id: true }
+        where: { role: "CLUB_ADMIN", isBlacklisted: false, accountStatus: "ACTIVE" },
+        select: { id: true },
       });
 
       for (const admin of admins) {
         sendPushNotification(admin.id, {
           title: "🔔 New Review Request Submitted",
-          body: `${session.user.name || "An Executive"} submitted '${actionType.replace(/_/g, " ")}' for your approval.`,
-          url: "/admin/dashboard?tab=INBOX"
+          body: `${ctx.user.name || "An Executive"} submitted '${actionType.replace(/_/g, " ")}' for your approval.`,
+          url: "/admin/dashboard?tab=INBOX",
         }).catch(() => {});
       }
     } catch (pushErr) {
@@ -81,10 +113,10 @@ export async function submitReviewRequest(actionType: string, payload: any) {
     revalidatePath("/admin/dashboard");
     revalidatePath("/executive/dashboard");
 
-    return { 
-      success: true, 
+    return {
+      success: true,
       message: "Request successfully sent to Supreme Admin for review!",
-      requestId: createdRequest.id
+      requestId: createdRequest.id,
     };
   } catch (error) {
     console.error("Error submitting review request:", error);
@@ -92,15 +124,14 @@ export async function submitReviewRequest(actionType: string, payload: any) {
   }
 }
 
-// --- FETCH PENDING REQUESTS FOR INBOX ---
 export async function getPendingRequests() {
-  await requireSupremeAdmin();
-  
+  await requireSupremeAdminAccess();
+
   try {
     const requests = await prisma.adminRequest.findMany({
       where: { status: "PENDING" },
       include: { executive: { select: { name: true, email: true } } },
-      orderBy: { createdAt: "desc" }
+      orderBy: { createdAt: "desc" },
     });
     return { success: true, data: requests };
   } catch (error) {
@@ -109,168 +140,286 @@ export async function getPendingRequests() {
   }
 }
 
-// --- MASTER EXECUTION ENGINE (APPROVE & APPLY) ---
+// ATOMIC & IDEMPOTENT APPROVAL ENGINE (Prevents double-credit race conditions)
 export async function approveRequest(requestId: string) {
-  await requireSupremeAdmin();
+  const ctx = await requireSupremeAdminAccess();
 
   try {
     const request = await prisma.adminRequest.findUnique({ where: { id: requestId } });
     if (!request) return { error: "Review request not found." };
-
-    const payload = typeof request.payload === "string" ? JSON.parse(request.payload) : request.payload;
-
-    // 1. EXECUTE THE REQUESTED ACTION
-    if (request.actionType === "UPDATE_FORM") {
-      const payloadObj = payload;
-      const fields = payloadObj.fields || [];
-
-      // Server-Side Guard - Maximum 4 Highlights
-      const highlightedCount = fields.filter((f: any) => f.isHighlighted).length;
-      if (highlightedCount > 4) {
-        return { error: "Validation Error: You can pin a maximum of 4 fields to the Vault." };
-      }
-
-      // 💡 Find exact target Form or Create it
-      let targetForm = null;
-      if (payloadObj.formId && !payloadObj.formId.startsWith("new_") && payloadObj.formId !== "master") {
-        targetForm = await prisma.form.findUnique({ where: { id: payloadObj.formId } });
-      }
-
-      if (!targetForm && (payloadObj.isMaster || payloadObj.formId === "master")) {
-        targetForm = await prisma.form.findFirst({ where: { isMaster: true } });
-      }
-
-      const validMode = ["QUEUE", "NORMAL", "EVENT"].includes(payloadObj.formMode) 
-        ? payloadObj.formMode 
-        : (payloadObj.isMaster ? "QUEUE" : "NORMAL");
-
-      if (!targetForm) {
-        targetForm = await prisma.form.create({
-          data: {
-            title: payloadObj.title || "Untitled Form",
-            description: payloadObj.description || "",
-            instructionText: payloadObj.instructionText || "",
-            formMode: validMode,
-            hasDeclaration: payloadObj.hasDeclaration ?? false,
-            declarationText: payloadObj.declarationText || "",
-            isActive: true,
-            isMaster: payloadObj.isMaster || false,
-            execVaultAccess: true
-          }
-        });
-      } else {
-        targetForm = await prisma.form.update({
-          where: { id: targetForm.id },
-          data: {
-            title: payloadObj.title || targetForm.title,
-            description: payloadObj.description !== undefined ? payloadObj.description : targetForm.description,
-            instructionText: payloadObj.instructionText !== undefined ? payloadObj.instructionText : targetForm.instructionText,
-            formMode: validMode,
-            hasDeclaration: payloadObj.hasDeclaration !== undefined ? payloadObj.hasDeclaration : targetForm.hasDeclaration,
-            declarationText: payloadObj.declarationText !== undefined ? payloadObj.declarationText : targetForm.declarationText,
-            isMaster: targetForm.isMaster ? true : (payloadObj.isMaster || false)
-          }
-        });
-      }
-
-      // Recreate all form questions cleanly
-      await prisma.$transaction([
-        prisma.formQuestion.deleteMany({ where: { formId: targetForm.id } }),
-        prisma.formQuestion.createMany({
-          data: fields.map((f: any, index: number) => ({
-            formId: targetForm.id,
-            fieldName: f.fieldName || `field_${Date.now()}_${index}`,
-            fieldLabel: f.fieldLabel || `Field ${index + 1}`,
-            fieldType: f.fieldType || "TEXT",
-            options: f.options || [], 
-            isRequired: f.isRequired ?? true,
-            isHighlighted: f.isHighlighted ?? false,
-            placeholder: f.placeholder || "",
-            maxLength: f.maxLength ? Number(f.maxLength) : (f.wordLimit ? Number(f.wordLimit) : null),
-            isMultiSelect: f.isMultiSelect ?? false,
-            orderIndex: index
-          }))
-        })
-      ]);
-    } else if (request.actionType === "PUBLISH_SLOT") {
-      await prisma.weeklySlot.update({
-        where: { id: payload.slotId },
-        data: { isPublished: true }
-      });
-    } else if (request.actionType === "UPDATE_MAIL_TEMPLATE") {
-      await prisma.clubSettings.upsert({
-        where: { id: "global" },
-        update: { mailTemplate: payload.template },
-        create: { id: "global", mailTemplate: payload.template }
-      });
+    if (request.status !== "PENDING") {
+      return { error: `Request was already ${request.status.toLowerCase()}.` };
     }
 
-    // 2. MARK AS APPROVED & AWARD CREDITS TO EXECUTIVE (GAMIFICATION)
-    if (request.executiveId) {
-      await prisma.$transaction([
-        prisma.adminRequest.update({
-          where: { id: requestId },
-          data: { status: "APPROVED" }
-        }),
-        prisma.user.update({
+    let payload: ReviewRequestPayload = {};
+    try {
+      const parsed = typeof request.payload === "string" ? JSON.parse(request.payload) : request.payload || {};
+      payload = (parsed && typeof parsed === "object" ? parsed : {}) as ReviewRequestPayload;
+    } catch {
+      return { error: "Corrupted JSON payload inside request. Cannot safely approve." };
+    }
+
+    const clubConfig = await prisma.clubSettings.findUnique({
+      where: { id: "global" },
+      select: { creditsPerApproval: true },
+    });
+    const creditReward = clubConfig?.creditsPerApproval ?? 15;
+
+    // 1. Atomic Claim + Transactional Execution
+    const outcome = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.adminRequest.updateMany({
+        where: { id: requestId, status: "PENDING" },
+        data: { status: "APPROVED" },
+      });
+
+      if (claimed.count === 0) {
+        throw new Error("ALREADY_PROCESSED");
+      }
+
+      if (request.actionType === "UPDATE_FORM") {
+        const fields: RequestFormFieldPayload[] = Array.isArray(payload.fields) ? payload.fields : [];
+        const highlightedCount = fields.filter((f) => f.isHighlighted).length;
+        if (highlightedCount > 4) {
+          throw new Error("MAX_HIGHLIGHTS_EXCEEDED");
+        }
+
+        let targetForm = null;
+        if (payload.formId && !String(payload.formId).startsWith("new_") && payload.formId !== "master") {
+          targetForm = await tx.form.findUnique({ where: { id: payload.formId } });
+        }
+
+        if (!targetForm && (payload.isMaster || payload.formId === "master")) {
+          targetForm = await tx.form.findFirst({ where: { isMaster: true } });
+        }
+
+        const validMode: FormMode =
+          payload.formMode && ["QUEUE", "NORMAL", "EVENT"].includes(payload.formMode)
+            ? (payload.formMode as FormMode)
+            : payload.isMaster
+            ? FormMode.QUEUE
+            : FormMode.NORMAL;
+
+        const safeInstructionText = payload.instructionText ? sanitizeHtmlContent(String(payload.instructionText)) : "";
+        const safeDeclarationText = payload.declarationText ? sanitizeHtmlContent(String(payload.declarationText)) : "";
+
+        if (!targetForm) {
+          targetForm = await tx.form.create({
+            data: {
+              title: String(payload.title || "Untitled Form").trim(),
+              description: payload.description ? String(payload.description).trim() : "",
+              instructionText: safeInstructionText,
+              formMode: validMode,
+              hasDeclaration: Boolean(payload.hasDeclaration),
+              declarationText: safeDeclarationText,
+              isActive: true,
+              isMaster: Boolean(payload.isMaster),
+              execVaultAccess: true,
+            },
+          });
+        } else {
+          targetForm = await tx.form.update({
+            where: { id: targetForm.id },
+            data: {
+              title: payload.title ? String(payload.title).trim() : targetForm.title,
+              description: payload.description !== undefined ? String(payload.description).trim() : targetForm.description,
+              instructionText: payload.instructionText !== undefined ? safeInstructionText : targetForm.instructionText,
+              formMode: validMode,
+              hasDeclaration: payload.hasDeclaration !== undefined ? Boolean(payload.hasDeclaration) : targetForm.hasDeclaration,
+              declarationText: payload.declarationText !== undefined ? safeDeclarationText : targetForm.declarationText,
+              isMaster: targetForm.isMaster ? true : Boolean(payload.isMaster),
+            },
+          });
+        }
+
+        const existingQuestions = await tx.formQuestion.findMany({
+          where: { formId: targetForm.id },
+          select: { fieldName: true, isTopicField: true, conditionalRule: true, optionLimits: true },
+        });
+        const existingMetaMap = new Map(existingQuestions.map((q) => [q.fieldName, q]));
+
+        await tx.formQuestion.deleteMany({ where: { formId: targetForm.id } });
+        await tx.formQuestion.createMany({
+          data: fields.map((f, index: number) => {
+            const prev = f.fieldName ? existingMetaMap.get(f.fieldName) : undefined;
+            const resolvedFieldType = Object.values(FieldType).includes(f.fieldType as FieldType)
+              ? (f.fieldType as FieldType)
+              : FieldType.TEXT;
+            return {
+              formId: targetForm.id,
+              fieldName: f.fieldName || `field_${Date.now()}_${index}`,
+              fieldLabel: f.fieldLabel || `Field ${index + 1}`,
+              fieldType: resolvedFieldType,
+              options: f.options || [],
+              isRequired: resolvedFieldType === FieldType.SECTION_HEADER ? false : (f.isRequired ?? true),
+              isHighlighted: resolvedFieldType === FieldType.SECTION_HEADER ? false : (f.isHighlighted ?? false),
+              placeholder: f.placeholder || "",
+              maxLength: f.maxLength ? Number(f.maxLength) : f.wordLimit ? Number(f.wordLimit) : null,
+              isMultiSelect: f.isMultiSelect ?? false,
+              isTopicField: f.isTopicField ?? prev?.isTopicField ?? false,
+              conditionalRule: f.conditionalRule ?? (prev?.conditionalRule as Prisma.InputJsonValue | undefined) ?? undefined,
+              optionLimits: f.optionLimits ?? (prev?.optionLimits as Prisma.InputJsonValue | undefined) ?? undefined,
+              orderIndex: index,
+            };
+          }),
+        });
+      } else if (request.actionType === "PUBLISH_SLOT" && payload.slotId) {
+        await tx.weeklySlot.update({
+          where: { id: payload.slotId },
+          data: { isPublished: true },
+        });
+      } else if (request.actionType === "UPDATE_MAIL_TEMPLATE") {
+        const cleanTemplate = sanitizeHtmlContent(String(payload.template || "")).slice(0, 15000);
+        const cleanSubject = payload.subject ? String(payload.subject).trim().slice(0, 200) : "";
+        await tx.clubSettings.upsert({
+          where: { id: "global" },
+          update: {
+            mailTemplate: cleanTemplate,
+            ...(cleanSubject ? { defaultMailSubject: cleanSubject } : {}),
+          },
+          create: {
+            id: "global",
+            mailTemplate: cleanTemplate,
+            ...(cleanSubject ? { defaultMailSubject: cleanSubject } : {}),
+          },
+        });
+      } else if (request.actionType === "ATTENDANCE_ACCESS" && request.executiveId) {
+        await tx.user.update({
           where: { id: request.executiveId },
-          data: { 
-            credits: { increment: 15 },
-            approvedRequests: { increment: 1 } 
-          }
-        })
-      ]);
-    } else {
-      await prisma.adminRequest.update({
-        where: { id: requestId },
-        data: { status: "APPROVED" }
-      });
+          data: { attendanceCleared: true },
+        });
+      }
+
+      if (request.executiveId) {
+        await tx.user.update({
+          where: { id: request.executiveId },
+          data: {
+            credits: { increment: creditReward },
+            approvedRequests: { increment: 1 },
+          },
+        });
+      }
+
+      return { ok: true };
+    }, { maxWait: 5000, timeout: 15000 });
+
+    // Execute MASS_BROADCAST_REQUEST safely outside DB transaction if applicable
+    let broadcastSummary = "";
+    if (outcome.ok && request.actionType === "MASS_BROADCAST_REQUEST") {
+      const recipients: Array<{ name?: string; email?: string }> = Array.isArray(payload.recipients)
+        ? payload.recipients.slice(0, 200)
+        : [];
+      const subject = String(payload.subject || "Official Club Announcement").slice(0, 200);
+      const rawHtml = String(payload.template || payload.body || "");
+      let sent = 0;
+
+      for (const person of recipients) {
+        if (!person.email || !isValidEmail(person.email)) continue;
+        const safeName = escapeHtml(person.name || "Member");
+        const safeInner = sanitizeHtmlContent(rawHtml.replace(/{{name}}/g, safeName));
+        const brandedHtml = buildBrandedEmailHtml({
+          preset: "ANNOUNCEMENT",
+          badgeText: "Official Club Broadcast",
+          title: subject,
+          subtitle: `Prepared for ${person.name || "Member"}`,
+          bodyHtml: safeInner,
+        });
+        try {
+          await sendClubEmail({
+            to: normalizeEmail(person.email),
+            subject,
+            html: brandedHtml,
+          });
+          sent++;
+        } catch (mailErr) {
+          console.error("Broadcast dispatch error:", mailErr);
+        }
+      }
+      broadcastSummary = ` Broadcast sent to ${sent} recipient(s).`;
     }
 
-    revalidatePath("/"); 
+    await recordAuditLog({
+      actorId: ctx.user.id,
+      actorEmail: ctx.user.email,
+      actorRole: ctx.user.role,
+      action: "REVIEW_REQUEST_APPROVED",
+      targetType: "AdminRequest",
+      targetId: requestId,
+      metadata: { actionType: request.actionType, executiveId: request.executiveId, creditReward },
+    });
+
+    revalidatePath("/");
     revalidatePath("/admin");
     revalidatePath("/admin/dashboard");
     revalidatePath("/dashboard");
     revalidatePath("/executive/dashboard");
 
-    // 🟢 PUSH NOTIFICATION TRIGGER: Notify executive of approval & awarded credits
     if (request.executiveId) {
       sendPushNotification(request.executiveId, {
         title: "✅ Review Request Approved!",
-        body: `Supreme Admin approved your '${request.actionType.replace(/_/g, " ")}' request. 15 credits awarded!`,
-        url: "/executive/dashboard"
-      }).catch(err => console.error("[Push] Request approval notification failed:", err));
+        body: `Supreme Admin approved your '${request.actionType.replace(/_/g, " ")}' request. ${creditReward} credits awarded!`,
+        url: "/executive/dashboard",
+      }).catch((err) => console.error("[Push] Request approval notification failed:", err));
     }
 
-    return { success: true, message: "Request approved! Form updated and 15 Credits awarded to Executive." };
-  } catch (error) {
+    return {
+      success: true,
+      message: `Request approved! ${creditReward} Credits awarded to Executive.${broadcastSummary}`,
+    };
+  } catch (error: unknown) {
+    const errMsg = error instanceof Error ? error.message : "";
+    if (errMsg === "ALREADY_PROCESSED") {
+      return { error: "Request was already processed by another action." };
+    }
+    if (errMsg === "MAX_HIGHLIGHTS_EXCEEDED") {
+      return { error: "Validation Error: You can pin a maximum of 4 fields to the Vault." };
+    }
     console.error("Approval Execution Error:", error);
     return { error: "Failed to execute the approval process." };
   }
 }
 
-// --- REJECT REQUEST & UPDATE LEADERBOARD ---
 export async function rejectRequest(requestId: string) {
-  await requireSupremeAdmin();
+  const ctx = await requireSupremeAdminAccess();
 
   try {
-    const request = await prisma.adminRequest.update({
-      where: { id: requestId },
-      data: { status: "REJECTED" }
-    });
-
-    if (request.executiveId) {
-      await prisma.user.update({
-        where: { id: request.executiveId },
-        data: { rejectedRequests: { increment: 1 } }
-      }).catch(() => {});
-
-      sendPushNotification(request.executiveId, {
-        title: "📋 Review Request Update",
-        body: `Supreme Admin has reviewed and closed your '${request.actionType.replace(/_/g, " ")}' request.`,
-        url: "/executive/dashboard"
-      }).catch(err => console.error("[Push] Request rejection notification failed:", err));
+    const existing = await prisma.adminRequest.findUnique({ where: { id: requestId } });
+    if (!existing) return { error: "Review request not found." };
+    if (existing.status !== "PENDING") {
+      return { error: `Request was already ${existing.status.toLowerCase()}.` };
     }
+
+    const updated = await prisma.adminRequest.updateMany({
+      where: { id: requestId, status: "PENDING" },
+      data: { status: "REJECTED" },
+    });
+    if (updated.count === 0) {
+      return { error: "Request was already processed." };
+    }
+
+    if (existing.executiveId) {
+      await prisma.user
+        .update({
+          where: { id: existing.executiveId },
+          data: { rejectedRequests: { increment: 1 } },
+        })
+        .catch(() => {});
+
+      sendPushNotification(existing.executiveId, {
+        title: "📋 Review Request Update",
+        body: `Supreme Admin has reviewed and closed your '${existing.actionType.replace(/_/g, " ")}' request.`,
+        url: "/executive/dashboard",
+      }).catch((err) => console.error("[Push] Request rejection notification failed:", err));
+    }
+
+    await recordAuditLog({
+      actorId: ctx.user.id,
+      actorEmail: ctx.user.email,
+      actorRole: ctx.user.role,
+      action: "REVIEW_REQUEST_REJECTED",
+      targetType: "AdminRequest",
+      targetId: requestId,
+      metadata: { actionType: existing.actionType, executiveId: existing.executiveId },
+    });
 
     revalidatePath("/admin");
     revalidatePath("/admin/dashboard");
@@ -282,17 +431,18 @@ export async function rejectRequest(requestId: string) {
   }
 }
 
-// --- EXECUTIVE GAMIFICATION & AUDIT TIMELINE (FOR OVERVIEW TAB) ---
+// --- EXECUTIVE GAMIFICATION & AUDIT TIMELINE ---
 export async function getExecutiveGamificationAndAudit() {
-  const session = await auth();
-  if (!session?.user?.id) {
+  let ctx;
+  try {
+    ctx = await requireAdminAccess();
+  } catch {
     return { error: "Authentication required." };
   }
 
   try {
-    // 1. Current Executive Profile & Credit Metrics
     const currentUser = await prisma.user.findUnique({
-      where: { id: session.user.id },
+      where: { id: ctx.user.id },
       select: {
         id: true,
         name: true,
@@ -303,58 +453,48 @@ export async function getExecutiveGamificationAndAudit() {
         approvedRequests: true,
         rejectedRequests: true,
         role: true,
-      }
+      },
     });
 
     if (!currentUser) return { error: "User profile not found." };
 
-    // 2. Chronological Request & Audit Timeline (Dispatched by this executive)
-    const timeline = await prisma.adminRequest.findMany({
-      where: { executiveId: session.user.id },
-      orderBy: { createdAt: "desc" },
-      take: 60
-    });
-
-    // 3. Top 3 Executives for Mini Leaderboard
-    const topExecutives = await prisma.user.findMany({
-      where: { role: "EXECUTIVE", isApproved: true },
-      select: {
-        id: true,
-        name: true,
-        department: true,
-        credits: true,
-        approvedRequests: true,
-        image: true,
-      },
-      orderBy: [
-        { credits: "desc" },
-        { approvedRequests: "desc" },
-        { name: "asc" }
-      ],
-      take: 3
-    });
-
-    // 4. Calculate Current User's Real Rank in Active Executive Directory
-    const higherScoreCount = await prisma.user.count({
-      where: {
-        role: "EXECUTIVE",
-        isApproved: true,
-        OR: [
-          { credits: { gt: currentUser.credits } },
-          {
-            AND: [
-              { credits: currentUser.credits },
-              { approvedRequests: { gt: currentUser.approvedRequests } }
-            ]
-          }
-        ]
-      }
-    });
-    const myRank = higherScoreCount + 1;
-
-    const totalExecutives = await prisma.user.count({
-      where: { role: "EXECUTIVE", isApproved: true }
-    });
+    const [timeline, topExecutives, higherScoreCount, totalExecutives] = await Promise.all([
+      prisma.adminRequest.findMany({
+        where: { executiveId: ctx.user.id },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+      }),
+      prisma.user.findMany({
+        where: { role: "EXECUTIVE", isApproved: true, isBlacklisted: false, accountStatus: "ACTIVE" },
+        select: {
+          id: true,
+          name: true,
+          department: true,
+          credits: true,
+          approvedRequests: true,
+          image: true,
+        },
+        orderBy: [{ credits: "desc" }, { approvedRequests: "desc" }, { name: "asc" }],
+        take: 3,
+      }),
+      prisma.user.count({
+        where: {
+          role: "EXECUTIVE",
+          isApproved: true,
+          isBlacklisted: false,
+          accountStatus: "ACTIVE",
+          OR: [
+            { credits: { gt: currentUser.credits } },
+            {
+              AND: [{ credits: currentUser.credits }, { approvedRequests: { gt: currentUser.approvedRequests } }],
+            },
+          ],
+        },
+      }),
+      prisma.user.count({
+        where: { role: "EXECUTIVE", isApproved: true, isBlacklisted: false, accountStatus: "ACTIVE" },
+      }),
+    ]);
 
     return {
       success: true,
@@ -368,10 +508,10 @@ export async function getExecutiveGamificationAndAudit() {
           credits: currentUser.credits || 0,
           approvedRequests: currentUser.approvedRequests || 0,
           rejectedRequests: currentUser.rejectedRequests || 0,
-          pendingRequests: timeline.filter(t => t.status === "PENDING").length,
+          pendingRequests: timeline.filter((t) => t.status === "PENDING").length,
           totalSubmitted: timeline.length,
-          rank: myRank,
-          totalExecutives: Math.max(totalExecutives, 1)
+          rank: higherScoreCount + 1,
+          totalExecutives: Math.max(totalExecutives, 1),
         },
         leaderboard: topExecutives.map((exec, idx) => ({
           id: exec.id,
@@ -380,16 +520,16 @@ export async function getExecutiveGamificationAndAudit() {
           credits: exec.credits || 0,
           approvedRequests: exec.approvedRequests || 0,
           rank: idx + 1,
-          isCurrentUser: exec.id === currentUser.id
+          isCurrentUser: exec.id === currentUser.id,
         })),
-        timeline: timeline.map(item => ({
+        timeline: timeline.map((item) => ({
           id: item.id,
           actionType: item.actionType,
           status: item.status,
           createdAt: item.createdAt.toISOString(),
-          payload: item.payload
-        }))
-      }
+          payload: item.payload,
+        })),
+      },
     };
   } catch (error) {
     console.error("Error loading executive gamification & audit data:", error);

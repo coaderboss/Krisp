@@ -1,15 +1,51 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { ScanLine, Clock, StopCircle, Users, CheckCircle2, Play, Database, ChevronLeft, History, Search, FileText, QrCode, Trash2 } from "lucide-react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { ScanLine, Clock, StopCircle, Users, Play, Database, ChevronLeft, ChevronRight, History, Search, FileText, QrCode, Trash2, Download } from "lucide-react";
 import { createAttendanceSession, getLiveAdminSession, stopSession, getPastSessions, getSessionRecords, deleteSession, reactivateSession } from "@/actions/attendance";
-import { motion, AnimatePresence } from "framer-motion";
-import { QRCodeSVG } from "qrcode.react"; // 🟢 Added local QR generation library
+import { motion } from "framer-motion";
+import { QRCodeSVG } from "qrcode.react";
+import { sanitizeCsvCell } from "@/lib/sanitize";
+import { useAdminUI } from "@/components/admin/AdminUIProvider";
 
-export default function AttendancePortal({ onClose }: { onClose: () => void }) {
+interface AttendanceSessionSummary {
+  id: string;
+  title: string;
+  date?: Date | string;
+  type: "MANUAL" | "TIMER" | string;
+  mode: "QR" | "CODE" | string;
+  deadline?: Date | string | null;
+  secretCode?: string | null;
+  qrPayload?: string | null;
+  isActive?: boolean;
+  records?: { length: number };
+  _count?: { records: number };
+}
+
+interface AttendanceRecordRow {
+  id: string;
+  markedAt: Date | string;
+  user?: {
+    name?: string | null;
+    email?: string | null;
+    rollNumber?: string | null;
+    department?: string | null;
+    college?: string | null;
+  } | null;
+}
+
+export default function AttendancePortal({
+  onClose,
+  onSessionStatusChange,
+}: {
+  onClose: () => void;
+  onSessionStatusChange?: (active: boolean) => void;
+}) {
   // --- LIVE SESSION STATES ---
+  const { notify, confirmDialog } = useAdminUI();
   const [loading, setLoading] = useState(false);
-  const [activeSession, setActiveSession] = useState<any>(null);
+  const [activeSession, setActiveSession] = useState<AttendanceSessionSummary | null>(null);
+  const isFetchingLiveRef = useRef(false);
   
   // Form State
   const [title, setTitle] = useState("");
@@ -18,85 +54,218 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
   const [durationMins, setDurationMins] = useState(10);
   const [timeLeft, setTimeLeft] = useState<string>("");
 
-  // --- HISTORY STATES ---
-  const [pastSessions, setPastSessions] = useState<any[]>([]);
+  // --- HISTORY STATES (Server-Paginated) ---
+  const [pastSessions, setPastSessions] = useState<AttendanceSessionSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [viewingHistory, setViewingHistory] = useState<any | null>(null);
-  const [historyRecords, setHistoryRecords] = useState<any[]>([]);
+  const [debouncedHistorySearch, setDebouncedHistorySearch] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyTotalPages, setHistoryTotalPages] = useState(1);
+  const [historyTotalCount, setHistoryTotalCount] = useState(0);
+  const [viewingHistory, setViewingHistory] = useState<AttendanceSessionSummary | null>(null);
+  const [historyRecords, setHistoryRecords] = useState<AttendanceRecordRow[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
   useEffect(() => {
-    fetchLiveSession();
-    fetchHistory();
-    // Live poll only if not viewing history
-    const interval = setInterval(() => {
-      if (!viewingHistory) fetchLiveSession();
-    }, 3000); 
-    return () => clearInterval(interval);
-  }, [viewingHistory]);
+    const t = setTimeout(() => {
+      setDebouncedHistorySearch(searchQuery);
+      setHistoryPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
-  // Timer Math
+  const fetchLiveSession = useCallback(async () => {
+    if (isFetchingLiveRef.current) return;
+    isFetchingLiveRef.current = true;
+    try {
+      const res = await getLiveAdminSession();
+      if (res?.success) {
+        setActiveSession(res.data || null);
+        onSessionStatusChange?.(Boolean(res.data && res.data.isActive !== false));
+      }
+    } catch {
+      // Silent during background polling
+    } finally {
+      isFetchingLiveRef.current = false;
+    }
+  }, [onSessionStatusChange]);
+
+  const fetchHistory = useCallback(async () => {
+    try {
+      const res = await getPastSessions({
+        page: historyPage,
+        pageSize: 12,
+        search: debouncedHistorySearch,
+      });
+      if (res?.success && res.data) {
+        setPastSessions(res.data);
+        if (res.meta) {
+          setHistoryTotalPages(res.meta.totalPages);
+          setHistoryTotalCount(res.meta.totalCount);
+        }
+      }
+    } catch {
+      notify("Failed to load archived attendance sessions.", "error");
+    }
+  }, [debouncedHistorySearch, historyPage, notify]);
+
   useEffect(() => {
-    if (activeSession?.type === "TIMER" && activeSession?.deadline) {
-      const timer = setInterval(() => {
-        const diff = new Date(activeSession.deadline).getTime() - new Date().getTime();
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      fetchLiveSession();
+      fetchHistory();
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchHistory, fetchLiveSession]);
+
+  // Poll live attendance only when viewing live view and tab is visible
+  useEffect(() => {
+    if (viewingHistory) return;
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchLiveSession();
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [fetchLiveSession, viewingHistory]);
+
+  // Countdown Timer (keyed cleanly by session identity/deadline so 3s polls never reset it)
+  const activeSessionId = activeSession?.id;
+  const activeSessionType = activeSession?.type;
+  const activeSessionDeadline = activeSession?.deadline;
+
+  useEffect(() => {
+    if (activeSessionType === "TIMER" && activeSessionDeadline) {
+      const tick = () => {
+        const diff = new Date(activeSessionDeadline).getTime() - Date.now();
         if (diff <= 0) {
           setTimeLeft("EXPIRED");
-          clearInterval(timer);
-        } else {
-          const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-          const s = Math.floor((diff % (1000 * 60)) / 1000);
-          setTimeLeft(`${m}:${s < 10 ? '0' : ''}${s}`);
+          return true;
         }
+        const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+        const s = Math.floor((diff % (1000 * 60)) / 1000);
+        setTimeLeft(`${m}:${s < 10 ? "0" : ""}${s}`);
+        return false;
+      };
+      const initTimer = setTimeout(() => {
+        tick();
+      }, 0);
+      const timer = setInterval(() => {
+        if (tick()) clearInterval(timer);
       }, 1000);
-      return () => clearInterval(timer);
+      return () => {
+        clearTimeout(initTimer);
+        clearInterval(timer);
+      };
     }
-  }, [activeSession]);
-
-  async function fetchLiveSession() {
-    const res = await getLiveAdminSession();
-    if (res.success) setActiveSession(res.data);
-  }
-
-  async function fetchHistory() {
-    const res = await getPastSessions();
-    if (res.success && res.data) setPastSessions(res.data);
-  }
+  }, [activeSessionId, activeSessionType, activeSessionDeadline]);
 
   async function handleStart() {
-    if (!title) return alert("Enter session title.");
+    if (!title.trim()) {
+      notify("Please enter an attendance session title.", "error");
+      return;
+    }
+    if (type === "TIMER" && (!Number.isFinite(durationMins) || durationMins < 1)) {
+      notify("Countdown duration must be at least 1 minute.", "error");
+      return;
+    }
     setLoading(true);
-    await createAttendanceSession({ title, date: new Date(), type, mode, durationMins });
-    await fetchLiveSession();
-    setTitle("");
-    setLoading(false);
-  }
-
-  async function handleStop() {
-    if (activeSession) {
-      setLoading(true);
-      await stopSession(activeSession.id);
-      setActiveSession(null);
-      await fetchHistory(); // Refresh history list immediately
+    try {
+      const res = (await createAttendanceSession({
+        title: title.trim(),
+        date: new Date(),
+        type,
+        mode,
+        durationMins,
+      })) as { success?: boolean; error?: string };
+      if (res?.success) {
+        setTitle("");
+        notify("Live attendance session launched!");
+        await fetchLiveSession();
+      } else {
+        notify(res?.error || "Failed to launch attendance session.", "error");
+      }
+    } catch {
+      notify("Network error while launching session.", "error");
+    } finally {
       setLoading(false);
     }
   }
 
-  async function openHistoryDetail(sess: any) {
-    setViewingHistory(sess);
-    setHistoryLoading(true);
-    const res = await getSessionRecords(sess.id);
-    if (res.success && res.data) setHistoryRecords(res.data);
-    setHistoryLoading(false);
+  async function handleStop() {
+    if (!activeSession?.id) return;
+    setLoading(true);
+    try {
+      const res = (await stopSession(activeSession.id)) as { success?: boolean; error?: string };
+      if (res?.success) {
+        setActiveSession(null);
+        onSessionStatusChange?.(false);
+        notify("Attendance session terminated and archived.");
+        await fetchHistory();
+      } else {
+        notify(res?.error || "Failed to terminate active session.", "error");
+      }
+    } catch {
+      notify("Network error while terminating session.", "error");
+    } finally {
+      setLoading(false);
+    }
   }
 
-  const filteredSessions = pastSessions.filter(s => s.title.toLowerCase().includes(searchQuery.toLowerCase()));
+  async function openHistoryDetail(sess: AttendanceSessionSummary) {
+    setViewingHistory(sess);
+    setHistoryRecords([]);
+    setHistoryLoading(true);
+    try {
+      const res = await getSessionRecords(sess.id);
+      if (res?.success && res.data) {
+        setHistoryRecords(res.data);
+      } else {
+        notify("Failed to load session records.", "error");
+      }
+    } catch {
+      notify("Network error loading attendance records.", "error");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  function exportHistoryCsv() {
+    if (!viewingHistory || historyRecords.length === 0) {
+      notify("No attendance records to export.", "error");
+      return;
+    }
+    const headers = ["S.No", "Student Name", "Email", "Roll Number", "Department", "College", "Marked At"];
+    const rows = historyRecords.map((rec, idx) => [
+      sanitizeCsvCell(idx + 1),
+      sanitizeCsvCell(rec.user?.name || "Student"),
+      sanitizeCsvCell(rec.user?.email || "-"),
+      sanitizeCsvCell(rec.user?.rollNumber || "-"),
+      sanitizeCsvCell(rec.user?.department || "-"),
+      sanitizeCsvCell(rec.user?.college || "-"),
+      sanitizeCsvCell(rec.markedAt ? new Date(rec.markedAt).toLocaleString() : "-"),
+    ]);
+    const csv = [headers.map(sanitizeCsvCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    const safeSlug = String(viewingHistory.title || "session").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48);
+    link.download = `attendance_${safeSlug}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  const filteredSessions = pastSessions;
 
   return (
-    <div className="animate-in fade-in pb-20 space-y-8 min-h-[85vh]">
+    <div className="pb-20 space-y-8 min-h-[85vh]">
       
       {/* GLOBAL HEADER */}
-      <div className="flex justify-between items-center mb-8 border-b border-slate-200 pb-5">
+      <div className="flex justify-between items-center mb-4 border-b border-slate-200 pb-5">
         <div>
           <h2 className="text-2xl font-black text-[#0F2547] flex items-center gap-2">
             <ScanLine className="w-7 h-7 text-purple-600"/> Secure Attendance Portal
@@ -123,21 +292,37 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                 <h3 className="text-xl font-extrabold text-[#0F2547]">{viewingHistory.title}</h3>
                 <div className="flex items-center gap-4 mt-2">
                   <p className="text-xs font-bold text-slate-500 flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5"/> Conducted on {new Date(viewingHistory.date).toLocaleString()}
+                    <Clock className="w-3.5 h-3.5"/> Conducted on {viewingHistory.date ? new Date(viewingHistory.date).toLocaleString() : "-"}
                   </p>
                   {/* Reactivate Button */}
                   {!activeSession && (
                      <button 
+                        disabled={loading}
                         onClick={async () => {
-                          if(confirm("Reactivate this session? It will become live again for students.")) {
-                            setLoading(true);
-                            await reactivateSession(viewingHistory.id);
-                            setViewingHistory(null);
-                            await fetchLiveSession();
+                          const ok = await confirmDialog({
+                            title: "Reactivate Session?",
+                            description: "This will reopen the archived session live for students.",
+                            confirmLabel: "Reactivate Session",
+                            tone: "warning",
+                          });
+                          if (!ok) return;
+                          setLoading(true);
+                          try {
+                            const res = (await reactivateSession(viewingHistory.id)) as { success?: boolean; error?: string };
+                            if (res?.success) {
+                              setViewingHistory(null);
+                              notify("Session reactivated cleanly.");
+                              await fetchLiveSession();
+                            } else {
+                              notify(res?.error || "Failed to reactivate session.", "error");
+                            }
+                          } catch {
+                            notify("Network error while reactivating session.", "error");
+                          } finally {
                             setLoading(false);
                           }
                         }}
-                        className="text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-md hover:bg-amber-100 transition-colors flex items-center gap-1"
+                        className="text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-md hover:bg-amber-100 transition-colors flex items-center gap-1 disabled:opacity-50"
                      >
                         <Play className="w-3 h-3" /> Reactivate Session
                      </button>
@@ -146,7 +331,7 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
               </div>
             </div>
             
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 flex items-center gap-6 min-w-[250px] justify-between">
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 flex items-center gap-4 sm:gap-6 justify-between flex-wrap">
               <div>
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Mode: {viewingHistory.mode}</p>
                 {viewingHistory.mode === "CODE" ? (
@@ -155,10 +340,18 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                   <p className="text-xs font-mono text-slate-700 opacity-70 flex items-center gap-1"><QrCode className="w-4 h-4"/> Expired QR</p>
                 )}
               </div>
-              <div className="text-center border-l border-slate-200 pl-6">
+              <div className="text-center border-l border-slate-200 pl-4 sm:pl-6">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Attendees</p>
                 <p className="text-xl font-black text-emerald-600">{historyRecords.length}</p>
               </div>
+              <button
+                type="button"
+                onClick={exportHistoryCsv}
+                disabled={historyRecords.length === 0}
+                className="clay-btn px-3.5 py-2 text-xs font-black text-blue-700 hover:bg-blue-50 flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
             </div>
           </div>
 
@@ -183,15 +376,15 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                     {historyRecords.length === 0 ? (
                       <tr><td colSpan={5} className="p-12 text-center text-slate-400"><FileText className="w-10 h-10 mx-auto mb-3 opacity-20"/>No attendance records found for this session.</td></tr>
                     ) : (
-                      historyRecords.map((rec: any, idx: number) => (
+                      historyRecords.map((rec, idx) => (
                         <tr key={rec.id} className="border-b border-slate-50 hover:bg-slate-50/80 transition-colors">
                           <td className="p-4 pl-6 text-slate-400 font-black">#{idx + 1}</td>
                           <td className="p-4">
-                            <p className="font-extrabold text-[#0F2547]">{rec.user.name}</p>
-                            <p className="text-[10px] text-slate-400 font-medium mt-0.5">{rec.user.email}</p>
+                            <p className="font-extrabold text-[#0F2547]">{rec.user?.name || "Student"}</p>
+                            <p className="text-[10px] text-slate-400 font-medium mt-0.5">{rec.user?.email || "-"}</p>
                           </td>
-                          <td className="p-4">{rec.user.rollNumber || "-"}</td>
-                          <td className="p-4">{rec.user.department || "-"} • {rec.user.college || "-"}</td>
+                          <td className="p-4">{rec.user?.rollNumber || "-"}</td>
+                          <td className="p-4">{rec.user?.department || "-"} • {rec.user?.college || "-"}</td>
                           <td className="p-4 pr-6 text-right text-slate-400">{new Date(rec.markedAt).toLocaleTimeString()}</td>
                         </tr>
                       ))
@@ -223,14 +416,14 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-2 tracking-widest">Verification Mode</label>
-                  <select value={mode} onChange={(e: any) => setMode(e.target.value)} className="clay-input w-full px-5 py-4 text-sm font-bold bg-white cursor-pointer shadow-sm">
+                  <select value={mode} onChange={(e) => setMode(e.target.value as "QR" | "CODE")} className="clay-input w-full px-5 py-4 text-sm font-bold bg-white cursor-pointer shadow-sm">
                     <option value="CODE">Secret Code Based</option>
                     <option value="QR">QR Code Scanning</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-2 tracking-widest">Session Type</label>
-                  <select value={type} onChange={(e: any) => setType(e.target.value)} className="clay-input w-full px-5 py-4 text-sm font-bold bg-white cursor-pointer shadow-sm">
+                  <select value={type} onChange={(e) => setType(e.target.value as "MANUAL" | "TIMER")} className="clay-input w-full px-5 py-4 text-sm font-bold bg-white cursor-pointer shadow-sm">
                     <option value="MANUAL">Manual Stop</option>
                     <option value="TIMER">Countdown Timer</option>
                   </select>
@@ -238,10 +431,13 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
               </div>
 
               {type === "TIMER" && (
-                <div className="animate-in zoom-in-95">
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                >
                   <label className="block text-[10px] font-black text-slate-500 uppercase mb-2 tracking-widest">Duration (Minutes)</label>
                   <input type="number" value={durationMins} onChange={e => setDurationMins(Number(e.target.value))} className="clay-input w-full px-5 py-4 text-sm font-bold border-amber-200 bg-amber-50/30 text-amber-900" min="1" />
-                </div>
+                </motion.div>
               )}
 
               <button onClick={handleStart} disabled={loading} className="w-full bg-purple-600 hover:bg-purple-700 text-white py-4 rounded-xl text-sm font-extrabold uppercase tracking-widest flex justify-center items-center gap-2 shadow-lg transition-transform hover:scale-[1.01] mt-4">
@@ -261,12 +457,12 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                 <div className="flex flex-col sm:flex-row items-center gap-4 justify-center md:justify-start">
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl min-w-[200px] text-center">
                     <p className="text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-widest">Total Attendees</p>
-                    <p className="text-4xl font-black text-emerald-600">{activeSession.records.length}</p>
+                    <p className="text-4xl font-black text-emerald-600">{activeSession.records?.length ?? 0}</p>
                   </div>
                   {activeSession.type === "TIMER" && (
                     <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl min-w-[200px] text-center">
                       <p className="text-[10px] font-bold text-amber-600 uppercase mb-1 tracking-widest">Time Remaining</p>
-                      <p className="text-3xl font-black text-amber-700">{timeLeft}</p>
+                      <p className="text-3xl font-black text-amber-700">{activeSessionDeadline ? timeLeft : ""}</p>
                     </div>
                   )}
                 </div>
@@ -286,10 +482,9 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                   <div className="bg-slate-50 border border-slate-200 p-6 rounded-3xl flex flex-col items-center shadow-inner">
                     <p className="text-[10px] font-black text-slate-400 uppercase mb-3 tracking-widest">Scan QR Code</p>
                     <div className="w-48 h-48 bg-white border-4 border-slate-800 rounded-xl flex items-center justify-center p-2 overflow-hidden">
-                      {/* 🟢 OPTIMIZATION 5: Used secure local generation to prevent lag/firewall blocks */}
                       <QRCodeSVG 
-                        value={activeSession.qrPayload} 
-                        size={176} // Fits perfectly inside the 48x48 (192px) container
+                        value={activeSession.qrPayload || activeSession.id} 
+                        size={176}
                         level="H" 
                         includeMargin={false}
                         className="w-full h-full"
@@ -332,16 +527,33 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                     {/* Delete Empty Session Button */}
                     {(sess._count?.records || 0) === 0 && (
                       <button 
+                        disabled={loading}
                         onClick={async (e) => {
                            e.stopPropagation();
-                           if(confirm("Delete this empty session permanently?")) {
-                             setLoading(true);
-                             await deleteSession(sess.id);
-                             await fetchHistory();
+                           const ok = await confirmDialog({
+                             title: "Delete Empty Session?",
+                             description: "This archived empty session will be removed permanently.",
+                             confirmLabel: "Delete Session",
+                             tone: "danger",
+                           });
+                           if (!ok) return;
+                           setLoading(true);
+                           try {
+                             const res = (await deleteSession(sess.id)) as { success?: boolean; error?: string };
+                             if (res?.success) {
+                               notify("Empty session removed from archive.");
+                               await fetchHistory();
+                             } else {
+                               notify(res?.error || "Failed to delete session.", "error");
+                             }
+                           } catch {
+                             notify("Network error while deleting session.", "error");
+                           } finally {
                              setLoading(false);
                            }
                         }}
-                        className="absolute top-2 right-2 z-10 p-1.5 bg-red-50 text-red-500 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-red-100 transition-all shadow-sm"
+                        aria-label="Delete empty session"
+                        className="absolute top-2 right-2 z-10 p-1.5 bg-red-50 text-red-500 rounded-lg opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-red-100 transition-all shadow-sm disabled:opacity-40"
                         title="Delete empty session"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -355,19 +567,46 @@ export default function AttendancePortal({ onClose }: { onClose: () => void }) {
                       <div>
                         <div className="flex justify-between items-start mb-4 border-b border-slate-100 pb-3">
                           <span className="text-[9px] font-black uppercase text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md tracking-widest">{sess.mode}</span>
-                          <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1"><Clock className="w-3 h-3"/> {new Date(sess.date).toLocaleDateString()}</span>
+                          <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1"><Clock className="w-3 h-3"/> {sess.date ? new Date(sess.date).toLocaleDateString() : "-"}</span>
                         </div>
                         <h4 className="text-base font-extrabold text-[#0F2547] group-hover:text-blue-600 transition-colors leading-tight">{sess.title}</h4>
                       </div>
                       <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                          <span className="text-[11px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1.5"><Users className="w-4 h-4 text-emerald-500"/> {sess._count?.records || 0} Attended</span>
-                         <span className="text-[10px] font-bold text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">View Data &rarr;</span>
+                         <span className="text-[10px] font-bold text-blue-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center gap-1">View Data &rarr;</span>
                       </div>
                     </button>
                   </div>
                 ))
               )}
             </div>
+
+            {historyTotalPages > 1 && (
+              <div className="flex items-center justify-between mt-6 pt-4 border-t border-slate-200">
+                <span className="text-xs font-bold text-slate-500">
+                  Archive Page <strong className="text-[#0F2547]">{historyPage}</strong> of{" "}
+                  <strong className="text-[#0F2547]">{historyTotalPages}</strong> ({historyTotalCount} sessions)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                    disabled={historyPage <= 1 || loading}
+                    className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
+                    disabled={historyPage >= historyTotalPages || loading}
+                    className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                  >
+                    Next <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           
         </motion.div>

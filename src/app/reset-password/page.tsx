@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { resetPassword } from "@/actions/auth";
-import { ShieldCheck, Lock, ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
+import { ShieldCheck, Lock, ArrowRight, CheckCircle2, Loader2, Eye, EyeOff } from "lucide-react";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -12,6 +12,8 @@ function ResetPasswordForm() {
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "error" | "success" } | null>(null);
 
@@ -100,15 +102,24 @@ function ResetPasswordForm() {
             <div className="relative">
               <Lock className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
               <input
-                type="password"
+                type={showPassword ? "text" : "password"}
                 required
                 disabled={!token || message?.type === "success"}
                 maxLength={32}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="clay-input w-full pl-10 pr-4 py-3 text-base sm:text-sm font-bold text-slate-800 disabled:opacity-50"
+                className="clay-input w-full pl-10 pr-10 py-3 text-base sm:text-sm font-bold text-slate-800 disabled:opacity-50"
                 placeholder="Enter new password"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600 focus:outline-none transition-colors p-0.5 cursor-pointer disabled:opacity-50"
+                disabled={!token || message?.type === "success"}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
 
             {password.length > 0 && (
@@ -132,17 +143,26 @@ function ResetPasswordForm() {
             <div className="relative">
               <Lock className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
               <input
-                type="password"
+                type={showConfirmPassword ? "text" : "password"}
                 required
                 disabled={!token || message?.type === "success"}
                 maxLength={32}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className={`clay-input w-full pl-10 pr-4 py-3 text-base sm:text-sm font-bold disabled:opacity-50 ${
+                className={`clay-input w-full pl-10 pr-10 py-3 text-base sm:text-sm font-bold disabled:opacity-50 ${
                   confirmPassword.length > 0 && password !== confirmPassword ? "text-red-600 border-red-300 bg-red-50" : "text-slate-800"
                 }`}
                 placeholder="Re-type new password"
               />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600 focus:outline-none transition-colors p-0.5 cursor-pointer disabled:opacity-50"
+                disabled={!token || message?.type === "success"}
+                aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+              >
+                {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 

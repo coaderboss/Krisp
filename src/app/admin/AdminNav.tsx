@@ -5,25 +5,38 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, Radio, SlidersHorizontal } from "lucide-react";
 import { getPendingRequests } from "@/actions/requests";
+import AdminCommandPalette from "@/components/admin/AdminCommandPalette";
 
 export default function AdminNav() {
   const pathname = usePathname();
   const [pendingCount, setPendingCount] = useState<number>(0);
 
   useEffect(() => {
-    let isMounted = true;
-    getPendingRequests().then((res) => {
-      if (isMounted && res?.success && res.data) {
-        setPendingCount(res.data.length);
+    const handleSync = (event: Event) => {
+      const customEvent = event as CustomEvent<number>;
+      if (typeof customEvent.detail === "number") {
+        setPendingCount(customEvent.detail);
       }
-    }).catch(() => {});
-    return () => { isMounted = false; };
-  }, [pathname]);
+    };
+    window.addEventListener("cb:pending-requests-updated", handleSync);
+    return () => window.removeEventListener("cb:pending-requests-updated", handleSync);
+  }, []);
 
-  // Hide navigation on dedicated admin login screen
-  if (pathname?.includes("/admin/login")) {
-    return null;
-  }
+  useEffect(() => {
+    // AdminDashboardPage loads pending requests on mount and broadcasts updates via cb:pending-requests-updated
+    if (pathname === "/admin/dashboard") return;
+    let isMounted = true;
+    getPendingRequests()
+      .then((res) => {
+        if (isMounted && res?.success && res.data) {
+          setPendingCount(res.data.length);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [pathname]);
 
   const navItems = [
     {
@@ -57,14 +70,14 @@ export default function AdminNav() {
 
   return (
     <div className="w-full clay-card p-2 sm:p-2.5 rounded-[28px] border-2 border-white/95 shadow-md">
-      <nav className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full" aria-label="Admin Sections">
+      <nav className="flex items-center gap-2 flex-wrap md:flex-nowrap overflow-x-auto no-scrollbar w-full" aria-label="Admin Sections">
         {navItems.map((item) => {
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex-1 min-w-[200px] px-4 py-3 rounded-2xl transition-all duration-200 flex items-center gap-3.5 ${
+              className={`flex-1 min-w-[180px] px-4 py-3 rounded-2xl transition-all duration-200 flex items-center gap-3.5 ${
                 item.isActive
                   ? `bg-gradient-to-r ${item.gradient} text-white shadow-lg ${item.activeShadow} scale-[1.01]`
                   : "text-slate-600 hover:text-[#0F2547] hover:bg-white/80"
@@ -83,7 +96,7 @@ export default function AdminNav() {
                     {item.label}
                   </span>
                   {item.href === "/admin/dashboard" && pendingCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-amber-400 text-slate-900 shadow-sm animate-bounce">
+                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-amber-400 text-slate-900 shadow-sm">
                       {pendingCount}
                     </span>
                   )}
@@ -103,6 +116,9 @@ export default function AdminNav() {
           );
         })}
       </nav>
+      <div className="flex justify-end px-2 pt-2">
+        <AdminCommandPalette />
+      </div>
     </div>
   );
 }

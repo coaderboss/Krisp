@@ -50,6 +50,7 @@ model User {
   // --- NAYA: ACCESS CONTROL & SECURITY ---
   isBlacklisted     Boolean   @default(false)
   accountStatus     String    @default("ACTIVE") // ACTIVE, SUSPENDED, DELETED
+  attendanceCleared Boolean   @default(false)
 
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -59,12 +60,13 @@ model User {
   resetTokenExpiry  DateTime?
 
   // Relations
-  applications      Application[]
   requests          AdminRequest[]
   formResponses     FormResponse[]
   attendanceRecords AttendanceRecord[]
   pushSubscriptions PushSubscription[]
   submissionTags    SubmissionTag[]
+  auditLogs         AuditLog[]       @relation("AuditActor")
+  notifications     Notification[]
 
   // 🟢 P1 SCALABILITY FIX: Fast executive directory & clearance scanning
   @@index([role, isApproved])
@@ -92,15 +94,26 @@ model Form {
   execVaultAccess Boolean        @default(true)
   formMode        FormMode       @default(NORMAL)
   
-  instructionText String?        @db.Text // Premium Instruction Page
-  hasDeclaration  Boolean        @default(false)
-  declarationText String?        @db.Text
+  instructionText          String?        @db.Text // Premium Instruction Page
+  hasDeclaration           Boolean        @default(false)
+  declarationText          String?        @db.Text
   
-  questions       FormQuestion[]
-  responses       FormResponse[]
+  // --- FUTURE-PROOF SCHEDULING, CAPACITY & TEAM CONFIG ---
+  opensAt                  DateTime?
+  closesAt                 DateTime?
+  maxSubmissions           Int?
+  allowMultipleSubmissions Boolean        @default(false)
+  isTeamForm               Boolean        @default(false)
+  minTeamSize              Int            @default(1)
+  maxTeamSize              Int            @default(4)
 
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  questions                FormQuestion[]
+  responses                FormResponse[]
+
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  @@index([isMaster, isActive])
 }
 
 model FormQuestion {
@@ -118,31 +131,51 @@ model FormQuestion {
   orderIndex    Int       @default(0)
   
   // --- NAYA: GRANULAR INPUT CONTROLS ---
-  placeholder   String?   // Helper text inside the input
-  minLength     Int?      // Text validation
-  maxLength     Int?      // Number/Text validation (Word limit or Max Value)
-  isMultiSelect Boolean   @default(false) // Single vs Multi Checkbox/Dropdown
-  regex         String?   // Advanced string validation
-  
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  placeholder     String?   // Helper text inside the input
+  minLength       Int?      // Text validation
+  maxLength       Int?      // Number/Text validation (Word limit or Max Value)
+  isMultiSelect   Boolean   @default(false) // Single vs Multi Checkbox/Dropdown
+  regex           String?   // Advanced string validation
+  isTopicField    Boolean   @default(false) // Eliminates hardcoded topic string matching
+  conditionalRule Json?     // Conditional visibility logic
+  optionLimits    Json?     // Per-option seat quota map { "Option": maxSelections }
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([formId, orderIndex])
 }
 
-// General responses for any club event or form
+// Unified Submissions & Presenter Pipeline Table
 model FormResponse {
-  id          String   @id @default(cuid())
-  formId      String
-  form        Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id              String          @id @default(cuid())
+  formId          String
+  form            Form            @relation(fields: [formId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   
-  answersData String   @db.Text // Stored as strict JSON
-  submittedAt DateTime @default(now())
+  answers         Json            @default("{}")
+  highlightedData Json?
+  topicSummary    String?
+  status          AppStatus       @default(RECORDED)
+  hasNudged       Boolean         @default(false)
+  nudgeDate       DateTime?
+  seasonLabel     String?
+  integrityHash   String?         // HMAC-SHA256 tamper-evident verification seal
 
-  @@unique([formId, userId]) // Limits to 1 submission per form per user
+  weeklySlotId    String?
+  weeklySlot      WeeklySlot?     @relation(fields: [weeklySlotId], references: [id], onDelete: SetNull)
+
+  tags            SubmissionTag[]
+
+  submittedAt     DateTime        @default(now())
+  updatedAt       DateTime        @default(now()) @updatedAt
+
+  @@unique([formId, userId]) // 1 submission per form per user (multi-season safe)
+  @@index([formId, status, submittedAt(sort: Desc)])
   @@index([formId, submittedAt(sort: Desc)])
+  @@index([status, submittedAt(sort: Desc)])
+  @@index([weeklySlotId])
   @@index([userId])
 }
 
@@ -153,48 +186,34 @@ enum FieldType {
   DROPDOWN
   FILE_UPLOAD
   CHECKBOX
+  DATE
+  TIME
+  URL
+  PHONE
+  RATING
+  SECTION_HEADER
 }
 
 // ==========================================
 // WEEKLY BULLETIN SPECIFIC PIPELINE
 // ==========================================
 
-// Master Bulletin Enrollment (Maintains slot and status logic)
-model Application {
-  id              String         @id @default(cuid())
-  userId          String         @unique
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  
-  course          String?        
-  semester        String?        
-  topicInterested String         @default("Dynamic Topic") 
-  dynamicData     String?        @db.Text // Serialized JSON 
-  highlightedData String?        @db.Text
-  
-  status          AppStatus      @default(WAITING)
-  appliedAt       DateTime       @default(now())
-  hasNudged       Boolean        @default(false)
-  nudgeDate       DateTime?
-
-  weeklySlot      WeeklySlot?    @relation(fields: [weeklySlotId], references: [id])
-  weeklySlotId    String?
-
-  // 🟢 P1 SCALABILITY FIX: Indexes for High-Concurrency Lookups & Auto-Queue Sorting
-  @@index([status, appliedAt])
-  @@index([weeklySlotId])
-  @@index([userId])
-  @@index([appliedAt(sort: Desc)])
-}
-
 // Weekly Slot Management
 model WeeklySlot {
-  id               String        @id @default(cuid())
+  id               String         @id @default(cuid())
   weekStartDate    DateTime
   weekEndDate      DateTime
-  theme            String?       
-  isPublished      Boolean       @default(false)
-  
-  selectedTrainees Application[]
+  title            String?
+  theme            String?
+  notes            String?        @db.Text
+  maxPresenters    Int            @default(2)
+  isPublished      Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @default(now()) @updatedAt
+
+  selectedTrainees FormResponse[]
+
+  @@index([isPublished, weekStartDate(sort: Desc)])
 }
 
 // ==========================================
@@ -215,21 +234,27 @@ model AdminRequest {
 }
 
 model ClubSettings {
-  id           String   @id @default("global")
-  mailTemplate String   @default("Hello {{name}},\n\nYour presentation is scheduled.")
+  id                 String   @id @default("global")
+  clubName           String   @default("Cybersecurity Club")
+  shortName          String   @default("CyberKrisp")
+  tagline            String   @default("UIET • CSJM University Kanpur")
+  mailTemplate       String   @default("Hello {{name}},\n\nYour presentation is scheduled.")
+  defaultMailSubject String   @default("Cyber Bulletin Screening Invitation — Shortlisted Presenter")
+
+  // --- DYNAMIC CLUB RULES (No Future Code Edits Needed) ---
+  nudgeCooldownDays  Float    @default(3.5)
+  creditsPerApproval Int      @default(15)
+  isMaintenanceMode  Boolean  @default(false)
+  announcementText   String?  @db.Text
+  facultyMentors     Json     @default("[]")
+  socialLinks        Json     @default("{}")
   
   // --- DYNAMIC MEDIA ENGINE (HOME PAGE) ---
-  mediaTitle   String   @default("Featured Cyber Bulletin Episode")
-  mediaLimit   Int      @default(1)
-  mediaUrls    String   @default("[]") // JSON Array of URLs
-  
-  // --- SMTP SERVER CONFIGURATION ---
-  smtpEmail    String?
-  smtpPassword String?
-  smtpHost     String?  @default("smtp.gmail.com")
-  smtpPort     Int?     @default(465)
-  
-  updatedAt    DateTime @updatedAt
+  mediaTitle         String   @default("Featured Cyber Bulletin Episode")
+  mediaLimit         Int      @default(1)
+  mediaUrls          String   @default("[]") // JSON Array of URLs
+
+  updatedAt          DateTime @updatedAt
 }
 
 enum Role {
@@ -239,6 +264,7 @@ enum Role {
 }
 
 enum AppStatus {
+  RECORDED
   WAITING        
   SHORTLISTED    
   SCREENING_DONE 
@@ -346,15 +372,53 @@ enum TagColor {
 }
 
 model SubmissionTag {
-  id           String    @id @default(cuid())
-  userId       String
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  submissionId String
-  color        TagColor
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id         String       @id @default(cuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  responseId String
+  response   FormResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  color      TagColor?
+  score      Int?
+  note       String?      @db.Text
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
 
-  @@unique([userId, submissionId])
-  @@index([userId, submissionId])
+  @@unique([userId, responseId])
+  @@index([userId, responseId])
   @@index([userId])
+}
+
+// ==========================================
+// SECURITY AUDIT LOG & PERSISTENT NOTIFICATIONS
+// ==========================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorEmail String?
+  actorRole  String?
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt(sort: Desc)])
+  @@index([actorId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String   @db.Text
+  url       String?
+  category  String   @default("SYSTEM")
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
 }

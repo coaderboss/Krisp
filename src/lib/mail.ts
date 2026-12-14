@@ -1,59 +1,130 @@
 import nodemailer from "nodemailer";
+import { buildBrandedEmailHtml, htmlToPlainText } from "@/lib/emailTemplates";
 
-// --- SINGLETON TRANSPORTER (Optimizes Server Memory & SMTP Quota) ---
-export const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.GMAIL_EMAIL,
-    pass: process.env.GMAIL_APP_PASSWORD,
-  },
-});
+function createSmtpTransporter() {
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    return nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port,
+      secure: port === 465,
+      pool: true,
+      maxConnections: 3,
+      maxMessages: 50,
+      rateDelta: 1000,
+      rateLimit: 2,
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS,
+      },
+    });
+  }
+
+  return nodemailer.createTransport({
+    service: "gmail",
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 50,
+    rateDelta: 1000,
+    rateLimit: 2,
+    auth: {
+      user: process.env.GMAIL_EMAIL,
+      pass: process.env.GMAIL_APP_PASSWORD,
+    },
+  });
+}
+
+// --- SINGLETON POOLED TRANSPORTER (Optimizes Server Memory, Rate Pacing & Deliverability) ---
+export const transporter = createSmtpTransporter();
+
+export function getCanonicalSenderAddress(): string {
+  return process.env.SMTP_FROM_EMAIL || process.env.GMAIL_EMAIL || process.env.EMAIL_USER || "noreply@cyberkrisp.club";
+}
+
+export function getCanonicalFromHeader(): string {
+  const name = (process.env.SMTP_FROM_NAME || "CyberKrisp Club").replace(/"/g, "");
+  return `"${name}" <${getCanonicalSenderAddress()}>`;
+}
+
+export interface SendClubEmailParams {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  replyTo?: string;
+}
+
+/**
+ * Centralized deliverability-hardened email dispatcher:
+ * - Consistent From identity & Reply-To header
+ * - Multipart HTML + plain-text pair (prevents MIME_HTML_ONLY spam score)
+ * - Clean Entity Reference header for thread deduplication
+ */
+export async function sendClubEmail({
+  to,
+  subject,
+  html,
+  text,
+  replyTo,
+}: SendClubEmailParams) {
+  const senderAddr = getCanonicalSenderAddress();
+  const explicitReplyTo = replyTo || process.env.REPLY_TO_EMAIL;
+  return transporter.sendMail({
+    from: getCanonicalFromHeader(),
+    to,
+    ...(explicitReplyTo && explicitReplyTo.toLowerCase() !== senderAddr.toLowerCase()
+      ? { replyTo: explicitReplyTo }
+      : {}),
+    subject,
+    html,
+    text: text || htmlToPlainText(html),
+  });
+}
 
 export const sendVerificationEmail = async (email: string, token: string) => {
   const domain = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
   const confirmLink = `${domain}/verify-email?token=${token}`;
 
-  await transporter.sendMail({
-    from: `"CyberKrisp Security" <${process.env.GMAIL_EMAIL}>`,
-    to: email,
-    subject: "Action Required: Verify Your Email - Student Portal",
-    html: `
-      <div style="font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #0F2547; max-w: 500px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px;">
-        <h2 style="color: #0F2547; margin-bottom: 16px;">Welcome to CyberKrisp!</h2>
-        <p style="color: #475569; font-size: 15px; line-height: 1.6;">
-          Your account has been created successfully. Please verify your email address to complete the registration process:
-        </p>
-        <div style="text-align: center; margin: 32px 0;">
-          <a href="${confirmLink}" style="display: inline-block; padding: 14px 28px; background-color: #2563EB; color: white; text-decoration: none; border-radius: 8px; font-weight: bold;">
-            Verify Email Address
-          </a>
-        </div>
-        <p style="margin-top: 24px; font-size: 12px; color: #64748B; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-          This secure link will expire in 1 hour. If you did not create an account, please ignore this email.
-        </p>
-      </div>
+  const html = buildBrandedEmailHtml({
+    preset: "SECURITY_CODE",
+    badgeText: "Student Portal Verification",
+    title: "Confirm Your Email Address",
+    subtitle: "Complete your CyberKrisp Student Portal registration",
+    preheader: "Verify your email address to activate your CyberKrisp Student Portal account.",
+    bodyHtml: `
+      <p style="margin:0 0 14px 0;">Hello,</p>
+      <p style="margin:0 0 14px 0;">Your account on the <strong>CyberKrisp Student Portal</strong> has been created. Please confirm your email address using the button below to finish onboarding.</p>
     `,
+    ctaLabel: "Verify Email Address",
+    ctaUrl: confirmLink,
+    footerNote: "This verification link expires in 1 hour. If you did not register an account, you can safely ignore this message.",
+  });
+
+  await sendClubEmail({
+    to: email,
+    subject: "Verify your CyberKrisp Student Portal email",
+    html,
   });
 };
 
 export const sendTwoFactorTokenEmail = async (email: string, token: string) => {
-  await transporter.sendMail({
-    from: `"CyberKrisp Admin Security" <${process.env.GMAIL_EMAIL}>`,
-    to: email,
-    subject: "🔒 2FA Code - Admin Portal Access",
-    html: `
-      <div style="font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #0F2547; max-w: 500px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px;">
-        <h2 style="color: #0F2547; margin-bottom: 16px;">Admin Authentication Required</h2>
-        <p style="color: #475569; font-size: 15px; line-height: 1.6;">
-          Your Two-Factor Authentication code for the CyberKrisp Admin portal is provided below:
-        </p>
-        <div style="margin: 24px 0; padding: 16px; background-color: #F1F5F9; border-radius: 8px; text-align: center; border: 1px solid #e2e8f0;">
-          <h1 style="letter-spacing: 6px; color: #2563EB; margin: 0; font-size: 32px;">${token}</h1>
-        </div>
-        <p style="font-size: 12px; color: #64748B; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-          This code will expire in 10 minutes. If you did not initiate this request, please change your password immediately and notify the system administrator.
-        </p>
-      </div>
+  const html = buildBrandedEmailHtml({
+    preset: "SECURITY_CODE",
+    badgeText: "Admin Two-Factor Sign-In",
+    title: "Admin Verification Code",
+    subtitle: "Single-use security OTP valid for 10 minutes",
+    preheader: `Your CyberKrisp verification code is ${token}. Valid for 10 minutes.`,
+    bodyHtml: `
+      <p style="margin:0 0 12px 0;">Hello Administrator,</p>
+      <p style="margin:0;">Enter the 6-digit verification code below to authorize your sign-in to the CyberKrisp Admin Workspace.</p>
     `,
+    codeBox: token,
+    footerNote: "Never share this code with anyone. If you did not request sign-in access, reset your credentials immediately.",
+  });
+
+  await sendClubEmail({
+    to: email,
+    subject: "Your CyberKrisp Admin verification code",
+    html,
   });
 };

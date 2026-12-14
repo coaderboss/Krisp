@@ -16,6 +16,8 @@ import {
   sendDirectEmail
 } from "@/actions/admin";
 import { submitReviewRequest, getExecutiveGamificationAndAudit } from "@/actions/requests";
+import { getScreeningMailDefault } from "@/actions/config";
+import { DEFAULT_SCREENING_BODY, DEFAULT_SCREENING_SUBJECT } from "@/lib/emailTemplates";
 import { 
   Video, 
   Send, 
@@ -65,6 +67,7 @@ import {
   Compass,
   ArrowRight,
   Code2,
+  RotateCcw,
 } from "lucide-react";
 import SettingsTab from "@/components/admin/SettingsTab";
 import AttendancePortal from "@/components/admin/AttendancePortal";
@@ -197,23 +200,14 @@ export default function ExecutiveDashboard() {
   const [filter, setFilter] = useState("ALL");
   const [pendingWorkflowCount, setPendingWorkflowCount] = useState(0);
 
-  // --- COMMUNICATION 1: SCREENING TEMPLATE STATES ---
-  const defaultScreeningText = `Hello {{name}},
-
-Congratulations! You have been shortlisted for our upcoming Weekly Cybersecurity Video Bulletin.
-
-Approved Topic: {{topic}}
-Screening Schedule: Friday, 4:00 PM IST (UIET Media Cell)
-
-Please prepare 3-4 presentation slides covering the core technical concepts of your topic.
-
-Best regards,
-Cybersecurity Club • UIET CSJM University`;
-
-  const [screeningTemplate, setScreeningTemplate] = useState(defaultScreeningText);
-  const [emailSubject, setEmailSubject] = useState("Update on your Cyber Bulletin Presenter Application");
+  // --- COMMUNICATION 1: SCREENING TEMPLATE STATES (Synced with Server ClubSettings) ---
+  const [screeningTemplate, setScreeningTemplate] = useState(DEFAULT_SCREENING_BODY);
+  const [emailSubject, setEmailSubject] = useState(DEFAULT_SCREENING_SUBJECT);
+  const [serverDefaultMail, setServerDefaultMail] = useState({
+    subject: DEFAULT_SCREENING_SUBJECT,
+    template: DEFAULT_SCREENING_BODY,
+  });
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
-  const [templateSaved, setTemplateSaved] = useState(false);
 
   // --- COMMUNICATION 2: MASS BROADCAST STATES ---
   const [massRecipients, setMassRecipients] = useState<{ name: string; email: string }[]>([
@@ -316,8 +310,16 @@ Executive Editorial Board • CyberKrisp`);
         setPendingWorkflowCount(realData.filter((a: any) => a.status === "WAITING").length);
       }
 
-      const savedTemplate = localStorage.getItem("savedScreeningTemplate");
-      if (savedTemplate) setScreeningTemplate(savedTemplate);
+      try {
+        const defaultMailRes = await getScreeningMailDefault();
+        if (defaultMailRes?.success && defaultMailRes.data) {
+          setEmailSubject(defaultMailRes.data.subject);
+          setScreeningTemplate(defaultMailRes.data.template);
+          setServerDefaultMail(defaultMailRes.data);
+        }
+      } catch (err) {
+        console.error("Failed to load server default mail template:", err);
+      }
 
       // 🟢 GAMIFICATION & AUDIT TELEMETRY
       try {
@@ -436,9 +438,11 @@ Executive Editorial Board • CyberKrisp`);
   async function handleRequestTemplateChange() {
     setLoading("request-template");
     try {
-      const res = await submitReviewRequest("UPDATE_MAIL_TEMPLATE", { template: screeningTemplate });
+      const res = await submitReviewRequest("UPDATE_MAIL_TEMPLATE", {
+        subject: emailSubject,
+        template: screeningTemplate,
+      });
       if (res.success) {
-        localStorage.setItem("savedScreeningTemplate", screeningTemplate);
         notify("Template change submitted for Supreme Admin review.", "success");
       } else {
         notify(res.error || "Failed to submit template", "error");
@@ -450,11 +454,10 @@ Executive Editorial Board • CyberKrisp`);
     }
   }
 
-  function handleSaveLocalDraft() {
-    localStorage.setItem("savedScreeningTemplate", screeningTemplate);
-    setTemplateSaved(true);
-    notify("Template saved as local executive draft.", "success");
-    setTimeout(() => setTemplateSaved(false), 3000);
+  function handleResetToServerDefault() {
+    setEmailSubject(serverDefaultMail.subject);
+    setScreeningTemplate(serverDefaultMail.template);
+    notify("Restored Admin's saved server default template.", "success");
   }
 
   function insertMergeTag(tag: string, target: "screening" | "mass" = "screening") {
@@ -474,22 +477,15 @@ Executive Editorial Board • CyberKrisp`);
     }
     setLoading("screening-email");
     try {
-      const formattedHtml = `
-        <div style="font-family: Arial, sans-serif; padding: 24px; color: #0F2547; max-width: 600px; margin: 0 auto; line-height: 1.6;">
-          <div style="background: #2563EB; padding: 16px 20px; border-radius: 12px; color: #ffffff; font-weight: bold; margin-bottom: 20px;">
-            Cybersecurity Club • UIET CSJM University
-          </div>
-          <div>${screeningTemplate.replace(/\n/g, '<br/>')}</div>
-        </div>
-      `;
-      const res = await sendInvitesToShortlisted(slot.id, formattedHtml);
+      const res = await sendInvitesToShortlisted(slot.id, screeningTemplate, emailSubject, {
+        preset: "OFFICIAL_INVITE",
+      });
       if (res.error) {
-        // If locked to supreme admin, offer request flow
         notify(res.error, "error");
       } else {
         notify(res.message || "Invites dispatched successfully.", "success");
       }
-    } catch (e: any) {
+    } catch {
       notify("Failed to transmit invites. Request Supreme Admin authorization.", "error");
     } finally {
       setLoading("");
@@ -523,7 +519,9 @@ Executive Editorial Board • CyberKrisp`);
     if (validRecipients.length === 0) return notify("Please add at least one recipient.", "error");
     setLoading("mass-email");
     try {
-      const res = await sendMassEmails(validRecipients, massSubject, massTemplate.replace(/\n/g, '<br/>'));
+      const res = await sendMassEmails(validRecipients, massSubject, massTemplate, {
+        preset: "ANNOUNCEMENT",
+      });
       if (res.error) notify(res.error, "error");
       else {
         notify(res.message || "Mass broadcast successful.", "success");
@@ -563,15 +561,9 @@ Executive Editorial Board • CyberKrisp`);
     }
     setLoading("direct-email");
     try {
-      const formattedHtml = `
-        <div style="font-family: Arial, sans-serif; padding: 20px; color: #0F2547; max-width: 600px; margin: 0 auto; line-height: 1.6;">
-          <div style="background: #0F2547; padding: 14px 18px; border-radius: 10px; color: #ffffff; font-weight: bold; margin-bottom: 16px;">
-            Cybersecurity Club • Official Executive Communication
-          </div>
-          <div>${directBody.replace(/\n/g, '<br/>')}</div>
-        </div>
-      `;
-      const res = await sendDirectEmail(directEmail, directSubject, formattedHtml);
+      const res = await sendDirectEmail(directEmail, directSubject, directBody, {
+        preset: "EXECUTIVE_NOTE",
+      });
       if (res.error) notify(res.error, "error");
       else {
         notify(res.message || "Direct email dispatched.", "success");
@@ -2587,11 +2579,16 @@ Executive Editorial Board • CyberKrisp`);
                     {/* Footer Action Buttons */}
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-blue-200/50">
                       <button
-                        onClick={handleSaveLocalDraft}
-                        className="clay-btn px-4 py-2.5 text-xs font-black flex items-center gap-1.5 text-slate-700"
+                        type="button"
+                        onClick={handleResetToServerDefault}
+                        disabled={
+                          emailSubject === serverDefaultMail.subject &&
+                          screeningTemplate === serverDefaultMail.template
+                        }
+                        className="clay-btn px-4 py-2.5 text-xs font-black flex items-center gap-1.5 text-slate-700 disabled:opacity-45"
                       >
-                        {templateSaved ? <Check className="w-4 h-4 text-emerald-600" /> : <FileText className="w-4 h-4" />}
-                        <span>{templateSaved ? "Saved to Browser" : "Save Draft"}</span>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset to Admin Default</span>
                       </button>
 
                       <div className="flex items-center gap-2">

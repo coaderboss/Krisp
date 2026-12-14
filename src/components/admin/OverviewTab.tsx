@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { 
   Users, 
   FileText, 
@@ -16,58 +16,107 @@ import {
   Clock, 
   ArrowRight, 
   Trash2,
-  CalendarDays,
   Shield,
-  Activity,
-  CheckCircle2,
-  Radio,
-  SlidersHorizontal,
   EyeOff,
   ShieldCheck,
   Zap,
-  Lock,
-  RefreshCw,
-  Cpu,
-  Server,
-  Flame,
-  KeySquare,
-  AlertCircle
+  HardDrive,
+  MailCheck,
+  TrendingUp,
+  History,
+  Search,
+  Download
 } from "lucide-react";
-import { getOverviewMetrics, getClubEvents, createClubEvent, deleteClubEvent } from "@/actions/admin";
+import { getOverviewMetrics, getClubEvents, createClubEvent, deleteClubEvent, getCommandBITelemetry } from "@/actions/admin";
+import { sanitizeCsvCell } from "@/lib/sanitize";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
+import { useAdminUI } from "@/components/admin/AdminUIProvider";
+import { AdminSkeletonGrid, AnimatedCounter, RadialProgressRing } from "@/components/admin/MotionPrimitives";
+
+interface OverviewSlotSummary {
+  id?: string;
+  theme?: string | null;
+  selectedTrainees?: { id: string }[];
+}
+
+interface ClubEventItem {
+  id: string;
+  title: string;
+  description: string | null;
+  eventType: string;
+  eventDate: Date | string;
+  attendanceSession?: { id: string } | null;
+}
 
 interface OverviewTabProps {
   navigateTo?: (tab: "OVERVIEW" | "WORKFLOW" | "TEAM" | "COMMUNICATION" | "SETTINGS" | "INBOX" | "ATTENDANCE") => void;
   onNavigateToTab?: (tab: "OVERVIEW" | "TEAM" | "INBOX") => void;
-  slot?: any;
-  applications?: any[];
+  slot?: OverviewSlotSummary | null;
   pendingRequestsCount?: number;
   pendingTeamCount?: number;
   isLiveSessionActive?: boolean;
+}
+
+const toDateKey = (year: number, month: number, day: number) => `${year}-${month}-${day}`;
+
+function formatBytesGB(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+interface CommandBITelemetry {
+  dbPing: { status: "ONLINE" | "ERROR"; latencyMs: number };
+  driveQuota: {
+    status: "ONLINE" | "UNCONFIGURED" | "ERROR";
+    usageBytes: number;
+    limitBytes: number;
+    errorMessage?: string;
+  };
+  smtpQuota: { used: number; limit: number; remaining: number; source: "redis" | "memory" };
+  funnel: {
+    totalUsers: number;
+    onboardedUsers: number;
+    uniqueApplicants: number;
+    uniqueAttendees: number;
+    completedPresenters: number;
+  };
+  departments: { department: string; count: number }[];
+  auditLogs: {
+    id: string;
+    actorEmail: string | null;
+    actorRole: string | null;
+    action: string;
+    targetType: string;
+    targetId: string | null;
+    createdAt: Date;
+  }[];
 }
 
 export default function OverviewTab({ 
   navigateTo,
   onNavigateToTab,
   slot,
-  applications = [],
   pendingRequestsCount = 0,
   pendingTeamCount = 0,
   isLiveSessionActive = false
 }: OverviewTabProps) {
   const router = useRouter();
+  const { notify, confirmDialog } = useAdminUI();
   const [metrics, setMetrics] = useState({ totalUsers: 0, activeForms: 0, totalSubmissions: 0, todayEvents: 0 });
-  const [events, setEvents] = useState<any[]>([]);
+  const [biTelemetry, setBiTelemetry] = useState<CommandBITelemetry | null>(null);
+  const [events, setEvents] = useState<ClubEventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
-  const [toastMessage, setToastMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [auditFilter, setAuditFilter] = useState("");
   
-  // Calendar States
-  const today = new Date();
-  const [currentMonth, setCurrentMonth] = useState(today.getMonth());
-  const [currentYear, setCurrentYear] = useState(today.getFullYear());
-  const [selectedDay, setSelectedDay] = useState<number | null>(today.getDate());
+  // Calendar States (stable reference for `today` avoids compiler bailouts)
+  const today = useMemo(() => new Date(), []);
+  const [currentMonth, setCurrentMonth] = useState(() => today.getMonth());
+  const [currentYear, setCurrentYear] = useState(() => today.getFullYear());
+  const [selectedDay, setSelectedDay] = useState<number>(() => today.getDate());
   const [isAddingEvent, setIsAddingEvent] = useState(false);
   
   // Event Form State
@@ -79,55 +128,78 @@ export default function OverviewTab({
     isInternal: false
   });
 
-  function notify(text: string, type: "success" | "error" = "success") {
-    setToastMessage({ text, type });
-    setTimeout(() => setToastMessage(null), 4000);
-  }
-
-  useEffect(() => {
-    loadDashboard();
-  }, []);
-
-  async function loadDashboard() {
+  const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
-      const [mRes, eRes] = await Promise.all([
+      const [mRes, eRes, biRes] = await Promise.all([
         getOverviewMetrics(),
-        getClubEvents()
+        getClubEvents(),
+        getCommandBITelemetry()
       ]);
-      if (mRes.success && mRes.data) setMetrics(mRes.data);
-      if (eRes.success && eRes.data) setEvents(eRes.data);
+      if (mRes?.success && mRes.data) setMetrics(mRes.data);
+      else if (mRes && !mRes.success) notify("Failed to sync overview metrics.", "error");
+
+      if (eRes?.success && eRes.data) setEvents(eRes.data);
+      else if (eRes && !eRes.success) notify("Failed to load calendar events.", "error");
+
+      if (biRes?.success && biRes.data) setBiTelemetry(biRes.data as CommandBITelemetry);
     } catch {
       notify("Failed to load command center data.", "error");
     } finally {
       setLoading(false);
     }
-  }
+  }, [notify]);
+
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) loadDashboard();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadDashboard]);
 
   // Calendar Math
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
   const firstDay = new Date(currentYear, currentMonth, 1).getDay();
-  const monthName = new Date(currentYear, currentMonth).toLocaleString('default', { month: 'long' });
+  const monthName = new Date(currentYear, currentMonth).toLocaleString("default", { month: "long" });
 
-  // Get events on the specifically clicked day
-  const eventsOnSelectedDate = useMemo(() => {
-    if (!selectedDay) return [];
-    return events.filter(ev => {
+  // O(E) single-pass index: Map<"YYYY-M-D", ClubEvent[]> + O(1) day cell lookup
+  const { eventsByDateMap, currentMonthEventCount, upcomingEventsThisMonth } = useMemo(() => {
+    const map = new Map<string, ClubEventItem[]>();
+    const upcoming: ClubEventItem[] = [];
+    let monthCount = 0;
+
+    for (const ev of events) {
       const d = new Date(ev.eventDate);
-      return d.getDate() === selectedDay && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-    });
-  }, [events, selectedDay, currentMonth, currentYear]);
+      if (Number.isNaN(d.getTime())) continue;
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const day = d.getDate();
+      const key = toDateKey(y, m, day);
+      const bucket = map.get(key);
+      if (bucket) bucket.push(ev);
+      else map.set(key, [ev]);
 
-  // Upcoming events in this month (ensures agenda is NEVER an empty dead void)
-  const upcomingEventsThisMonth = useMemo(() => {
-    return events
-      .filter(ev => {
-        const d = new Date(ev.eventDate);
-        return d.getMonth() === currentMonth && d.getFullYear() === currentYear && (!selectedDay || d.getDate() >= selectedDay);
-      })
-      .sort((a, b) => new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime())
-      .slice(0, 5);
+      if (m === currentMonth && y === currentYear) {
+        monthCount++;
+        if (day >= selectedDay) upcoming.push(ev);
+      }
+    }
+
+    upcoming.sort((a, b) => new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime());
+
+    return {
+      eventsByDateMap: map,
+      currentMonthEventCount: monthCount,
+      upcomingEventsThisMonth: upcoming.slice(0, 5),
+    };
   }, [events, currentMonth, currentYear, selectedDay]);
+
+  const eventsOnSelectedDate = useMemo(() => {
+    return eventsByDateMap.get(toDateKey(currentYear, currentMonth, selectedDay)) || [];
+  }, [eventsByDateMap, currentYear, currentMonth, selectedDay]);
 
   async function handleCreateEvent() {
     if (!newEvent.title.trim()) return notify("Please enter an event title", "error");
@@ -135,23 +207,32 @@ export default function OverviewTab({
     const finalType = newEvent.type === "CUSTOM" ? newEvent.customType.toUpperCase() : newEvent.type;
     if (newEvent.type === "CUSTOM" && !finalType.trim()) return notify("Please specify a custom category", "error");
 
+    const timeMatch = /^(\d{1,2}):(\d{2})$/.exec((newEvent.time || "").trim());
+    if (!timeMatch) return notify("Please choose a valid event time", "error");
+    const hours = Number(timeMatch[1]);
+    const minutes = Number(timeMatch[2]);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+      return notify("Invalid event hour/minute selected", "error");
+    }
+
     const description = (newEvent.type === "INTERNAL" || newEvent.isInternal) ? "INTERNAL" : "";
 
     setActionLoading(true);
     try {
-      const [hours, minutes] = newEvent.time.split(":");
-      const eventDateTime = new Date(currentYear, currentMonth, selectedDay || 1, parseInt(hours), parseInt(minutes));
+      const eventDateTime = new Date(currentYear, currentMonth, selectedDay, hours, minutes);
       
-      const res: any = await createClubEvent(newEvent.title.trim(), description, finalType, eventDateTime);
-      if (res.success) {
+      const res = (await createClubEvent(newEvent.title.trim(), description, finalType, eventDateTime)) as {
+        success?: boolean;
+        error?: string;
+      };
+      if (res?.success) {
         notify("Event successfully added to calendar!", "success");
         setNewEvent({ title: "", type: "WORKSHOP", customType: "", time: "16:00", isInternal: false });
         setIsAddingEvent(false);
-        // Refresh events in place
-        const eRes: any = await getClubEvents();
-        if (eRes.success) setEvents(eRes.data || []);
+        const eRes = (await getClubEvents()) as { success?: boolean; data?: ClubEventItem[] };
+        if (eRes?.success) setEvents(eRes.data || []);
       } else {
-        notify(res.error || "Failed to create event", "error");
+        notify(res?.error || "Failed to create event", "error");
       }
     } catch {
       notify("Network error while creating event", "error");
@@ -161,15 +242,21 @@ export default function OverviewTab({
   }
 
   async function handleDeleteEvent(eventId: string) {
-    if (!confirm("Are you sure you want to remove this event from the calendar?")) return;
+    const confirmed = await confirmDialog({
+      title: "Remove Calendar Event?",
+      description: "This will permanently remove the selected event from the club calendar.",
+      confirmLabel: "Remove Event",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setActionLoading(true);
     try {
-      const res: any = await deleteClubEvent(eventId);
-      if (res.success) {
+      const res = (await deleteClubEvent(eventId)) as { success?: boolean; error?: string };
+      if (res?.success) {
         notify("Event removed from calendar.", "success");
-        setEvents(prev => prev.filter(e => e.id !== eventId));
+        setEvents((prev) => prev.filter((e) => e.id !== eventId));
       } else {
-        notify(res.error || "Failed to delete event", "error");
+        notify(res?.error || "Failed to delete event", "error");
       }
     } catch {
       notify("Network error while deleting event", "error");
@@ -185,7 +272,9 @@ export default function OverviewTab({
     else if (newMonth > 11) { newMonth = 0; newYear++; }
     setCurrentMonth(newMonth);
     setCurrentYear(newYear);
-    setSelectedDay(null);
+    setSelectedDay(
+      newMonth === today.getMonth() && newYear === today.getFullYear() ? today.getDate() : 1
+    );
     setIsAddingEvent(false);
   };
 
@@ -196,107 +285,116 @@ export default function OverviewTab({
     setIsAddingEvent(false);
   };
 
-  if (loading && !events.length) {
-    return (
-      <div className="clay-card p-12 text-center flex flex-col items-center justify-center space-y-3">
-        <div className="w-14 h-14 rounded-2xl bg-white/90 flex items-center justify-center text-blue-600 animate-pulse shadow-inner">
-          <Activity className="w-7 h-7" />
-        </div>
-        <h4 className="text-sm font-black text-[#0F2547] uppercase tracking-wider">Syncing Command Center Telemetry</h4>
-        <p className="text-xs text-slate-500 font-medium">Connecting to Club Datastream &amp; Broadcast Grid...</p>
-      </div>
+  const filteredAuditLogs = useMemo(() => {
+    const logs = biTelemetry?.auditLogs || [];
+    const q = auditFilter.trim().toLowerCase();
+    if (!q) return logs;
+    return logs.filter(
+      (log) =>
+        log.action.toLowerCase().includes(q) ||
+        (log.actorEmail || "system").toLowerCase().includes(q) ||
+        log.targetType.toLowerCase().includes(q)
     );
+  }, [biTelemetry, auditFilter]);
+
+  if (loading && !events.length) {
+    return <AdminSkeletonGrid cards={5} />;
   }
 
   const selectedStudents = slot?.selectedTrainees || [];
 
   return (
-    <div className="w-full space-y-6 animate-in fade-in pb-16">
-      
-      {/* Toast message inside overview */}
-      {toastMessage && (
-        <div className={`p-4 rounded-2xl text-xs font-bold text-center border shadow-md transition-all ${
-          toastMessage.type === "success" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-red-50 text-red-800 border-red-200"
-        }`}>
-          {toastMessage.text}
-        </div>
-      )}
-
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22 }}
+      className="w-full space-y-6 pb-16"
+    >
       {/* ======================================================== */}
-      {/* 1. HIGH-DENSITY CLAYMORPHIC 5-COLUMN METRICS RIBBON      */}
+      {/* 1. HIGH-DENSITY LIGHT-FIRST 5-COLUMN METRICS RIBBON      */}
       {/* ======================================================== */}
       <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-4">
         
         {/* Metric 1: Total Enrolled */}
-        <div className="clay-card p-4 sm:p-5 flex items-center gap-3.5 group hover:-translate-y-0.5 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-blue-100/70 text-blue-600 flex items-center justify-center shrink-0 border border-blue-200/50 shadow-inner">
+        <motion.div whileHover={{ y: -2 }} className="saas-card p-4 sm:p-5 flex items-center gap-3.5 transition-shadow hover:shadow-md">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-200/70 shadow-sm">
             <Users className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block truncate">Total Enrolled</span>
-            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">{metrics.totalUsers}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">
+              <AnimatedCounter value={metrics.totalUsers} />
+            </h3>
             <span className="text-[10px] font-bold text-blue-600 flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span> Live Roster
             </span>
           </div>
-        </div>
+        </motion.div>
 
         {/* Metric 2: Active Forms */}
-        <div className="clay-card p-4 sm:p-5 flex items-center gap-3.5 group hover:-translate-y-0.5 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-100/70 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-200/50 shadow-inner">
+        <motion.div whileHover={{ y: -2 }} className="saas-card p-4 sm:p-5 flex items-center gap-3.5 transition-shadow hover:shadow-md">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-200/70 shadow-sm">
             <FileText className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block truncate">Active Forms</span>
-            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">{metrics.activeForms}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">
+              <AnimatedCounter value={metrics.activeForms} />
+            </h3>
             <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Portal
             </span>
           </div>
-        </div>
+        </motion.div>
 
         {/* Metric 3: Vault Entries */}
-        <div className="clay-card p-4 sm:p-5 flex items-center gap-3.5 group hover:-translate-y-0.5 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-purple-100/70 text-purple-600 flex items-center justify-center shrink-0 border border-purple-200/50 shadow-inner">
+        <motion.div whileHover={{ y: -2 }} className="saas-card p-4 sm:p-5 flex items-center gap-3.5 transition-shadow hover:shadow-md">
+          <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-200/70 shadow-sm">
             <Database className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block truncate">Submissions</span>
-            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">{metrics.totalSubmissions}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">
+              <AnimatedCounter value={metrics.totalSubmissions} />
+            </h3>
             <span className="text-[10px] font-bold text-purple-600 flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-purple-500"></span> Vault Records
             </span>
           </div>
-        </div>
+        </motion.div>
 
         {/* Metric 4: Club Events */}
-        <div className="clay-card p-4 sm:p-5 flex items-center gap-3.5 group hover:-translate-y-0.5 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-amber-100/70 text-amber-700 flex items-center justify-center shrink-0 border border-amber-200/50 shadow-inner">
+        <motion.div whileHover={{ y: -2 }} className="saas-card p-4 sm:p-5 flex items-center gap-3.5 transition-shadow hover:shadow-md">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 border border-amber-200/70 shadow-sm">
             <CalendarIcon className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block truncate">Club Events</span>
-            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">{events.length}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">
+              <AnimatedCounter value={events.length} />
+            </h3>
             <span className="text-[10px] font-bold text-amber-600 flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Calendar Grid
             </span>
           </div>
-        </div>
+        </motion.div>
 
         {/* Metric 5: Broadcast Slot Allocation */}
-        <div className="clay-card p-4 sm:p-5 flex items-center gap-3.5 group hover:-translate-y-0.5 transition-all col-span-2 sm:col-span-1">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-100/70 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-200/50 shadow-inner">
+        <motion.div whileHover={{ y: -2 }} className="saas-card p-4 sm:p-5 flex items-center gap-3.5 transition-shadow hover:shadow-md col-span-2 sm:col-span-1">
+          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 border border-indigo-200/70 shadow-sm">
             <Video className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block truncate">Broadcast Slot</span>
-            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">{selectedStudents.length} / 2</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-[#0F2547] leading-tight">
+              <AnimatedCounter value={selectedStudents.length} /> / 2
+            </h3>
             <span className={`text-[10px] font-bold flex items-center gap-1 mt-0.5 ${selectedStudents.length === 2 ? "text-emerald-600" : "text-indigo-600"}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${selectedStudents.length === 2 ? "bg-emerald-500" : "bg-indigo-500"}`}></span> 
               {selectedStudents.length === 2 ? "Capacity Full" : "Slots Available"}
             </span>
           </div>
-        </div>
+        </motion.div>
 
       </section>
 
@@ -369,13 +467,10 @@ export default function OverviewTab({
                 const isCurrentDay = dayNum === today.getDate() && currentMonth === today.getMonth() && currentYear === today.getFullYear();
                 const isSelected = selectedDay === dayNum;
                 
-                const dayEvents = events.filter(ev => {
-                  const d = new Date(ev.eventDate);
-                  return d.getDate() === dayNum && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-                });
+                const dayEvents = eventsByDateMap.get(toDateKey(currentYear, currentMonth, dayNum)) || [];
                 
-                const hasPublic = dayEvents.some(ev => ev.description !== 'INTERNAL');
-                const hasInternal = dayEvents.some(ev => ev.description === 'INTERNAL');
+                const hasPublic = dayEvents.some((ev) => ev.description !== "INTERNAL");
+                const hasInternal = dayEvents.some((ev) => ev.description === "INTERNAL");
 
                 return (
                   <button
@@ -428,7 +523,7 @@ export default function OverviewTab({
                 <div>
                   <span className="text-[9px] font-black uppercase tracking-widest text-blue-600 block">Agenda Focus</span>
                   <h4 className="text-sm font-extrabold text-[#0F2547]">
-                    {selectedDay ? `${selectedDay} ${monthName} ${currentYear}` : "Select a Date"}
+                    {selectedDay} {monthName} {currentYear}
                   </h4>
                 </div>
                 
@@ -540,7 +635,9 @@ export default function OverviewTab({
                         {/* Admin Delete Action */}
                         <button
                           onClick={() => handleDeleteEvent(ev.id)}
-                          className="absolute top-2.5 right-2.5 p-1 text-slate-300 hover:text-red-600 hover:bg-red-50 rounded-lg opacity-0 group-hover:opacity-100 transition-all"
+                          disabled={actionLoading}
+                          aria-label="Delete Event"
+                          className="absolute top-2.5 right-2.5 p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all disabled:opacity-40"
                           title="Delete Event"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -628,10 +725,10 @@ export default function OverviewTab({
 
             {/* Bottom Quick-Tip */}
             <div className="pt-3 mt-2 border-t border-blue-200/40 text-[9px] font-bold text-slate-400 flex items-center justify-between">
-              <span>Total Month Load: {events.length} Event(s)</span>
+              <span>{monthName} Month Load: {currentMonthEventCount} Event(s)</span>
               <span className="text-blue-600 font-extrabold flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                In-Place Live Sync
+                Today: {metrics.todayEvents} Session(s)
               </span>
             </div>
 
@@ -688,7 +785,7 @@ export default function OverviewTab({
           {/* Bottom Action Area */}
           <div className="pt-5 mt-4 border-t border-blue-200/60">
             <button
-              onClick={() => navigateTo ? navigateTo("ATTENDANCE") : router.push("/admin/operations")}
+              onClick={() => navigateTo ? navigateTo("ATTENDANCE") : router.push("/admin/operations?tab=ATTENDANCE")}
               className="w-full clay-btn-primary py-3.5 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:shadow-lg transition-all"
             >
               <ScanLine className="w-4 h-4" />
@@ -720,67 +817,108 @@ export default function OverviewTab({
               </div>
             </div>
             <span className="clay-badge-blue text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase">
-              100% HEALTHY
+              LIVE TELEMETRY
             </span>
           </div>
 
-          {/* 4 Diagnostic Pillars in 2x2 Grid */}
+          {/* 4 Real Telemetry Pillars in 2x2 Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             
-            {/* Pillar 1: Database Engine */}
+            {/* Pillar 1: Real Neon PostgreSQL Ping */}
             <div className="clay-inset p-4 rounded-2xl space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                  <Database className="w-3.5 h-3.5 text-blue-600" /> Database Engine
+                  <Database className="w-3.5 h-3.5 text-blue-600" /> Neon Postgres
                 </span>
-                <span className="text-[9px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                  ONLINE
+                <span className={`text-[9px] font-black px-2 py-0.5 rounded-md border ${
+                  biTelemetry?.dbPing.status === "ERROR"
+                    ? "text-red-700 bg-red-50 border-red-200"
+                    : "text-emerald-600 bg-emerald-50 border-emerald-200"
+                }`}>
+                  {biTelemetry ? `${biTelemetry.dbPing.status} (${biTelemetry.dbPing.latencyMs}ms)` : "CHECKING"}
                 </span>
               </div>
-              <h5 className="text-xs font-black text-[#0F2547]">PostgreSQL / Prisma Client</h5>
-              <p className="text-[10px] font-semibold text-slate-500">Connection pooling healthy • Latency &lt; 15ms</p>
+              <h5 className="text-xs font-black text-[#0F2547]">Database &amp; Calendar Pool</h5>
+              <p className="text-[10px] font-semibold text-slate-500">
+                {metrics.todayEvents} session(s) today &bull; {events.length} scheduled total
+              </p>
             </div>
 
-            {/* Pillar 2: Security & Rate Guard */}
-            <div className="clay-inset p-4 rounded-2xl space-y-1.5">
-              <div className="flex items-center justify-between">
+            {/* Pillar 2: Live Google Drive Storage Meter */}
+            <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5 text-purple-600" /> Security Layer
+                  <HardDrive className="w-3.5 h-3.5 text-emerald-600" /> Drive Storage
                 </span>
-                <span className="text-[9px] font-black text-purple-600 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
-                  ENFORCED
+                <h5 className="text-xs font-black text-[#0F2547] truncate">
+                  {biTelemetry?.driveQuota.status === "ONLINE"
+                    ? `${formatBytesGB(biTelemetry.driveQuota.usageBytes)} / ${formatBytesGB(biTelemetry.driveQuota.limitBytes)}`
+                    : "Google Drive Vault"}
+                </h5>
+                <span className={`inline-block text-[9px] font-black px-2 py-0.5 rounded-md border ${
+                  biTelemetry?.driveQuota.status === "ONLINE"
+                    ? "text-emerald-600 bg-emerald-50 border-emerald-200"
+                    : "text-amber-700 bg-amber-50 border-amber-200"
+                }`}>
+                  {biTelemetry?.driveQuota.status || "SYNCING"}
                 </span>
               </div>
-              <h5 className="text-xs font-black text-[#0F2547]">Campus NAT Window Guard</h5>
-              <p className="text-[10px] font-semibold text-slate-500">Memory buffer limiter &amp; Root role validation active</p>
+              <RadialProgressRing
+                percentage={
+                  biTelemetry?.driveQuota.status === "ONLINE" && biTelemetry.driveQuota.limitBytes > 0
+                    ? Math.round((biTelemetry.driveQuota.usageBytes / biTelemetry.driveQuota.limitBytes) * 100)
+                    : 0
+                }
+                size={52}
+                strokeWidth={5}
+                strokeColor="#10B981"
+                label="USED"
+              />
             </div>
 
-            {/* Pillar 3: Dynamic Vault & Forms */}
-            <div className="clay-inset p-4 rounded-2xl space-y-1.5">
-              <div className="flex items-center justify-between">
+            {/* Pillar 3: Daily Gmail SMTP Quota Guard */}
+            <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-emerald-600" /> Schema &amp; Vault
+                  <MailCheck className="w-3.5 h-3.5 text-purple-600" /> Daily SMTP Quota
                 </span>
-                <span className="text-[9px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                  {metrics.totalSubmissions} RECORDS
+                <h5 className="text-xs font-black text-[#0F2547] truncate">
+                  {biTelemetry ? `${biTelemetry.smtpQuota.remaining} dispatches left` : "Gmail Daily Relay"}
+                </h5>
+                <span className="inline-block text-[9px] font-black text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200 uppercase">
+                  {biTelemetry ? `${biTelemetry.smtpQuota.used}/${biTelemetry.smtpQuota.limit}` : "0/480"}
                 </span>
               </div>
-              <h5 className="text-xs font-black text-[#0F2547]">Universal Intake Engine</h5>
-              <p className="text-[10px] font-semibold text-slate-500">{metrics.activeForms} Active published forms receiving submissions</p>
+              <RadialProgressRing
+                percentage={Math.round(((biTelemetry?.smtpQuota.used || 0) / (biTelemetry?.smtpQuota.limit || 480)) * 100)}
+                size={52}
+                strokeWidth={5}
+                strokeColor={(biTelemetry?.smtpQuota.used || 0) > 400 ? "#F59E0B" : "#7C3AED"}
+                label="SENT"
+              />
             </div>
 
-            {/* Pillar 4: Cryptographic Dispatch */}
-            <div className="clay-inset p-4 rounded-2xl space-y-1.5">
+            {/* Pillar 4: Governance & Approval Queue */}
+            <div
+              onClick={() => onNavigateToTab ? onNavigateToTab("INBOX") : navigateTo ? navigateTo("INBOX") : router.push("/admin/dashboard?tab=INBOX")}
+              className="clay-inset p-4 rounded-2xl space-y-1.5 cursor-pointer hover:bg-white/80 transition-colors"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                  <Radio className="w-3.5 h-3.5 text-amber-600" /> Real-Time Sync
+                  <Shield className="w-3.5 h-3.5 text-amber-600" /> Governance Queue
                 </span>
-                <span className="text-[9px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                  ACTIVE
+                <span className={`text-[9px] font-black px-2 py-0.5 rounded-md border ${
+                  pendingRequestsCount > 0
+                    ? "text-amber-700 bg-amber-50 border-amber-200"
+                    : "text-emerald-600 bg-emerald-50 border-emerald-200"
+                }`}>
+                  {pendingRequestsCount > 0 ? `${pendingRequestsCount} PENDING` : "CLEARED"}
                 </span>
               </div>
-              <h5 className="text-xs font-black text-[#0F2547]">HMAC-SHA256 Tokens</h5>
-              <p className="text-[10px] font-semibold text-slate-500">Attendance sessions bound to dynamic rolling OTPs</p>
+              <h5 className="text-xs font-black text-[#0F2547]">Executive Approvals</h5>
+              <p className="text-[10px] font-semibold text-slate-500">
+                {pendingRequestsCount > 0 ? "Action requests awaiting root signature" : `${metrics.activeForms} active form(s) • ${metrics.totalSubmissions} responses`}
+              </p>
             </div>
 
           </div>
@@ -803,7 +941,7 @@ export default function OverviewTab({
 
             {/* Pipeline Action 1: Presenter Workflow */}
             <div 
-              onClick={() => navigateTo ? navigateTo("WORKFLOW") : router.push("/admin/operations")}
+              onClick={() => navigateTo ? navigateTo("WORKFLOW") : router.push("/admin/operations?tab=WORKFLOW")}
               className="p-3 rounded-2xl bg-white/90 border border-blue-100 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all flex items-center justify-between mb-2.5 group"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -822,7 +960,7 @@ export default function OverviewTab({
 
             {/* Pipeline Action 2: Team Access Approvals */}
             <div 
-              onClick={() => onNavigateToTab ? onNavigateToTab("TEAM") : navigateTo ? navigateTo("TEAM") : router.push("/admin/dashboard")}
+              onClick={() => onNavigateToTab ? onNavigateToTab("TEAM") : navigateTo ? navigateTo("TEAM") : router.push("/admin/dashboard?tab=TEAM")}
               className="p-3 rounded-2xl bg-white/90 border border-blue-100 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all flex items-center justify-between mb-2.5 group"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -833,7 +971,7 @@ export default function OverviewTab({
                   <div className="flex items-center gap-1.5">
                     <h5 className="text-xs font-black text-[#0F2547] group-hover:text-amber-700 transition-colors">Executive Team Access</h5>
                     {pendingTeamCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full text-[8px] font-black bg-amber-100 text-amber-800">
+                      <span className="px-1.5 py-0.5 rounded-full text-[8px] font-black bg-amber-100 text-amber-800">
                         {pendingTeamCount} PENDING
                       </span>
                     )}
@@ -846,7 +984,7 @@ export default function OverviewTab({
 
             {/* Pipeline Action 3: Communications Hub */}
             <div 
-              onClick={() => navigateTo ? navigateTo("COMMUNICATION") : router.push("/admin/operations")}
+              onClick={() => navigateTo ? navigateTo("COMMUNICATION") : router.push("/admin/operations?tab=COMMUNICATION")}
               className="p-3 rounded-2xl bg-white/90 border border-blue-100 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all flex items-center justify-between group"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -870,6 +1008,150 @@ export default function OverviewTab({
 
       </div>
 
-    </div>
+      {/* ======================================================== */}
+      {/* 4. COMMANDBI ANALYTICS: FUNNEL, DEPARTMENTS & AUDIT LOG  */}
+      {/* ======================================================== */}
+      {biTelemetry && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Conversion Funnel & Departments (7 Cols) */}
+          <div className="lg:col-span-7 clay-card p-6 space-y-5 border border-white">
+            <div className="flex items-center justify-between pb-3 border-b border-blue-200/50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-[#0F2547] uppercase tracking-wider">Club Conversion Funnel &amp; Demographics</h3>
+                  <p className="text-[10px] font-bold text-slate-400">Real member lifecycle progression across signups, forms, and check-ins.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {[
+                { label: "Total Registered Accounts", val: biTelemetry.funnel.totalUsers, color: "bg-blue-600" },
+                { label: "Profile Onboarded", val: biTelemetry.funnel.onboardedUsers, color: "bg-indigo-600" },
+                { label: "Submitted Form Intake", val: biTelemetry.funnel.uniqueApplicants, color: "bg-purple-600" },
+                { label: "Attended Live Sessions", val: biTelemetry.funnel.uniqueAttendees, color: "bg-amber-500" },
+                { label: "Completed Bulletin Presenters", val: biTelemetry.funnel.completedPresenters, color: "bg-emerald-600" },
+              ].map((step) => {
+                const denom = Math.max(1, biTelemetry.funnel.totalUsers);
+                const pct = Math.min(100, Math.round((step.val / denom) * 100));
+                return (
+                  <div key={step.label} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-slate-700">{step.label}</span>
+                      <span className="text-[#0F2547] font-black">{step.val} <span className="text-slate-400 font-semibold">({pct}%)</span></span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${Math.max(step.val > 0 ? 3 : 0, pct)}%` }}
+                        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                        className={`h-full ${step.color} rounded-full`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {biTelemetry.departments.length > 0 && (
+              <div className="pt-4 border-t border-blue-200/40 space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Top Active Departments</span>
+                <div className="flex flex-wrap gap-2">
+                  {biTelemetry.departments.map((d) => (
+                    <span key={d.department} className="clay-inset px-3 py-1.5 rounded-xl text-xs font-bold text-[#0F2547]">
+                      {d.department}: <strong className="text-blue-600">{d.count}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Security AuditLog Timeline (5 Cols) */}
+          <div className="lg:col-span-5 saas-card p-6 space-y-4 flex flex-col">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+                  <History className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-black text-[#0F2547] uppercase tracking-wider">Security Audit Stream</h4>
+                  <p className="text-[9px] font-bold text-slate-400">Latest cryptographic action logs</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={auditFilter}
+                    onChange={(e) => setAuditFilter(e.target.value)}
+                    placeholder="Filter action or actor..."
+                    className="pl-8 pr-3 py-1.5 text-[11px] font-semibold bg-white border border-slate-200/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/30 w-full sm:w-40"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (filteredAuditLogs.length === 0) return;
+                    const header = ["Timestamp", "Action", "Actor Email", "Actor Role", "Target Type", "Target ID"].map(sanitizeCsvCell).join(",");
+                    const lines = filteredAuditLogs.map((l) =>
+                      [
+                        new Date(l.createdAt).toISOString(),
+                        l.action,
+                        l.actorEmail || "System",
+                        l.actorRole || "SYSTEM",
+                        l.targetType,
+                        l.targetId || "",
+                      ]
+                        .map(sanitizeCsvCell)
+                        .join(",")
+                    );
+                    const blob = new Blob([[header, ...lines].join("\r\n")], { type: "text/csv;charset=utf-8;" });
+                    const link = document.createElement("a");
+                    link.href = URL.createObjectURL(blob);
+                    link.download = `CyberKrisp_AuditLog_${new Date().toISOString().slice(0, 10)}.csv`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(link.href);
+                  }}
+                  title="Export filtered security audit CSV"
+                  className="p-1.5 rounded-xl bg-white border border-slate-200/80 text-slate-600 hover:text-blue-600 cursor-pointer shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 max-h-[290px] overflow-y-auto no-scrollbar space-y-2 pr-1">
+              {filteredAuditLogs.length === 0 ? (
+                <div className="p-6 text-center text-xs font-bold text-slate-400 bg-slate-50/70 border border-slate-200/70 rounded-2xl">
+                  {auditFilter.trim() ? "No matching audit logs found." : "No recent audit events logged."}
+                </div>
+              ) : (
+                filteredAuditLogs.map((log) => (
+                  <div key={log.id} className="p-3 rounded-2xl bg-white/95 border border-slate-200/70 flex items-start justify-between gap-2 text-[11px] hover:border-blue-200 transition-colors">
+                    <div className="min-w-0">
+                      <span className="font-black text-[#0F2547] block truncate">{log.action.replace(/_/g, " ")}</span>
+                      <span className="text-[10px] font-medium text-slate-500 block truncate">
+                        {log.actorEmail || "System"} &bull; {log.targetType}
+                      </span>
+                    </div>
+                    <span className="text-[9px] font-bold text-slate-400 shrink-0 whitespace-nowrap">
+                      {new Date(log.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+    </motion.div>
   );
 }

@@ -2,11 +2,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { registerStudent, loginStudent, sendPasswordResetLink } from "@/actions/auth"; 
-import { Sparkles, ShieldCheck, User, Mail, Lock, ArrowRight, MailCheck, Loader2, KeyRound, Shield } from "lucide-react";
+import { Sparkles, ShieldCheck, User, Mail, Lock, ArrowRight, MailCheck, Loader2, KeyRound, Shield, Eye, EyeOff } from "lucide-react";
 
 export default function LoginPage() {
   const [isLogin, setIsLogin] = useState(true);
   const [showForgotPass, setShowForgotPass] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState<{text: string, type: "error" | "success"} | null>(null);
   const [redirectPortal, setRedirectPortal] = useState<{ url: string; label: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -216,15 +217,23 @@ export default function LoginPage() {
                   <Lock className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
                   {/* 🟢 DOS FIX: Max Length 32 for bcrypt protection */}
                   <input 
-                    type="password" 
+                    type={showPassword ? "text" : "password"} 
                     name="password" 
                     required 
                     maxLength={32}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="clay-input w-full pl-10 pr-4 py-3 text-base sm:text-sm font-bold text-slate-800" 
+                    className="clay-input w-full pl-10 pr-10 py-3 text-base sm:text-sm font-bold text-slate-800" 
                     placeholder="••••••••" 
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600 focus:outline-none transition-colors p-0.5 cursor-pointer"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
                 
                 {/* SMART PASSWORD STRENGTH INDICATOR */}

@@ -72,12 +72,68 @@ export async function uploadFileToDrive(
     }
 
     return response.data.webViewLink || `https://drive.google.com/file/d/${fileId}/view?usp=sharing`;
-  } catch (error: any) {
-    const errMessage = error?.response?.data?.error_description || error?.message || "Google Drive upload failed";
+  } catch (error: unknown) {
+    const errObj = error as { response?: { data?: { error_description?: string } }; message?: string };
+    const errMessage = errObj?.response?.data?.error_description || errObj?.message || "Google Drive upload failed";
     console.error("[GDrive Error]", errMessage);
     if (String(errMessage).includes("invalid_grant") || String(errMessage).includes("expired or revoked")) {
       throw new Error("Google Drive authorization expired (invalid_grant). The GOOGLE_REFRESH_TOKEN in .env has expired and needs to be renewed.");
     }
     throw new Error(errMessage);
+  }
+}
+
+export interface DriveQuotaTelemetry {
+  status: "ONLINE" | "UNCONFIGURED" | "ERROR";
+  usageBytes: number;
+  limitBytes: number;
+  usageInDriveBytes: number;
+  errorMessage?: string;
+}
+
+let cachedDriveQuota: DriveQuotaTelemetry | null = null;
+let cachedDriveQuotaAt = 0;
+
+/**
+ * Fetches live Google Drive storage quota metrics with a 60s server TTL cache.
+ */
+export async function getDriveStorageUsage(): Promise<DriveQuotaTelemetry> {
+  const now = Date.now();
+  if (cachedDriveQuota && now - cachedDriveQuotaAt < 60_000) {
+    return cachedDriveQuota;
+  }
+
+  const drive = getDriveClient();
+  if (!drive) {
+    return {
+      status: "UNCONFIGURED",
+      usageBytes: 0,
+      limitBytes: 0,
+      usageInDriveBytes: 0,
+      errorMessage: "OAuth2 credentials missing",
+    };
+  }
+
+  try {
+    const res = await drive.about.get({ fields: "storageQuota" });
+    const quota = res.data.storageQuota;
+    const telemetry: DriveQuotaTelemetry = {
+      status: "ONLINE",
+      usageBytes: Number(quota?.usage || 0),
+      limitBytes: Number(quota?.limit || 0),
+      usageInDriveBytes: Number(quota?.usageInDrive || 0),
+    };
+    cachedDriveQuota = telemetry;
+    cachedDriveQuotaAt = now;
+    return telemetry;
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to inspect Drive quota";
+    return {
+      status: "ERROR",
+      usageBytes: 0,
+      limitBytes: 0,
+      usageInDriveBytes: 0,
+      errorMessage: msg.slice(0, 120),
+    };
   }
 }

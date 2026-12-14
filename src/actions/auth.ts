@@ -4,62 +4,70 @@ import { signIn } from "@/auth";
 import { AuthError } from "next-auth";
 import prisma from "@/lib/prisma";
 import { v4 as uuidv4 } from "uuid";
-import { sendVerificationEmail } from "@/lib/mail";
-import { sendTwoFactorTokenEmail } from "@/lib/mail";
+import { sendVerificationEmail, sendTwoFactorTokenEmail, sendClubEmail } from "@/lib/mail";
+import { buildBrandedEmailHtml } from "@/lib/emailTemplates";
 import crypto from "crypto";
-import { transporter } from "@/lib/mail";
 import { enforceActionRateLimit } from "@/lib/ratelimit";
+import {
+  constantTimeEqual,
+  hashEphemeralToken,
+  isValidEmail,
+  normalizeEmail,
+  signScopedAuthToken,
+  verifyScopedAuthToken,
+} from "@/lib/security";
+import { recordAuditLog } from "@/lib/guards";
+
+const STRONG_PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*[!@#$%^&*]).{8,25}$/;
 
 export async function registerStudent(formData: FormData) {
-  const name = formData.get("name") as string;
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
+  const name = ((formData.get("name") as string) || "").trim();
+  const rawEmail = (formData.get("email") as string) || "";
+  const password = (formData.get("password") as string) || "";
 
-  // Strong Password Check: Min 8, Max 25 chars, 1 Uppercase, 1 Special Char
-  const strongPasswordRegex = /^(?=.*[A-Z])(?=.*[!@#$\%^&*]).{8,25}$/;
-  if (!strongPasswordRegex.test(password)) {
-    return { 
-      error: "Password must be between 8 and 25 characters, and include at least 1 uppercase letter and 1 special character (!@#$%^&*)." 
+  if (!name || !rawEmail || !password) return { error: "All fields are required!" };
+  if (!isValidEmail(rawEmail)) return { error: "Please enter a valid email address." };
+
+  const email = normalizeEmail(rawEmail);
+
+  if (!STRONG_PASSWORD_REGEX.test(password)) {
+    return {
+      error: "Password must be between 8 and 25 characters, and include at least 1 uppercase letter and 1 special character (!@#$%^&*).",
     };
   }
 
-  if (!name || !email || !password) return { error: "All fields are required!" };
+  const rl = await enforceActionRateLimit(`reg_student_${email}`, 5, 900);
+  if (!rl.success) return { error: rl.error };
 
   try {
+    // Check existence BEFORE running costly bcrypt hash (DoS mitigation)
     const existingUser = await prisma.user.findUnique({ where: { email } });
+    if (existingUser?.emailVerified) {
+      return { error: "This email is already verified and registered! Please log in." };
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
-    
+
     if (existingUser) {
-      if (existingUser.emailVerified) {
-        // If user exists AND is verified, block them
-        return { error: "This email is already verified and registered! Please log in." };
-      } else {
-        // If user exists BUT is not verified, update password and resend token
-        await prisma.user.update({
-          where: { email },
-          data: { password: hashedPassword, name }
-        });
-        // Delete any old unused tokens for this email
-        await prisma.verificationToken.deleteMany({ where: { email } });
-      }
+      await prisma.user.update({
+        where: { email },
+        data: { password: hashedPassword, name },
+      });
+      await prisma.verificationToken.deleteMany({ where: { email } });
     } else {
-      // Completely new user
       await prisma.user.create({
-        data: { name, email, password: hashedPassword, role: "STUDENT" }
+        data: { name, email, password: hashedPassword, role: "STUDENT" },
       });
     }
 
-    // Generate new unique Token (1 hour expiry)
     const token = uuidv4();
-    const expires = new Date(new Date().getTime() + 3600 * 1000);
+    const expires = new Date(Date.now() + 3600 * 1000);
 
     await prisma.verificationToken.create({
-      data: { email, token, expires }
+      data: { email, token, expires },
     });
 
-    // Send the email using Nodemailer
     await sendVerificationEmail(email, token);
-
     return { success: true, message: "Verification email has been sent. Please check your inbox!" };
   } catch (error) {
     console.error("Registration Error:", error);
@@ -68,33 +76,39 @@ export async function registerStudent(formData: FormData) {
 }
 
 export async function loginStudent(formData: FormData) {
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
+  const rawEmail = (formData.get("email") as string) || "";
+  const password = (formData.get("password") as string) || "";
+
+  if (!isValidEmail(rawEmail) || !password) {
+    return { error: "Invalid email or password." };
+  }
+
+  const email = normalizeEmail(rawEmail);
+  const rl = await enforceActionRateLimit(`login_student_${email}`, 8, 300);
+  if (!rl.success) return { error: rl.error };
 
   try {
     const existingUser = await prisma.user.findUnique({ where: { email } });
-    
+
     if (!existingUser || !existingUser.password) {
-      return { error: "Account not found. Please register first." };
+      return { error: "Invalid email or password." };
     }
 
-    // Security Check 1: Verify if the email is authenticated
     if (!existingUser.emailVerified) {
       return { error: "Please verify your email before logging in. Check your inbox for the verification link." };
     }
 
-    // Security Check 2: Account Role & 2FA Enforcement (Least Privilege & MFA Mandate)
     if (existingUser.role === "EXECUTIVE") {
-      return { 
+      return {
         error: "Core Team Account Detected: Executive accounts require Two-Factor Authentication (OTP). Please sign in via the Executive Login portal.",
-        role: "EXECUTIVE" 
+        role: "EXECUTIVE",
       };
     }
 
     if (existingUser.role === "CLUB_ADMIN") {
-      return { 
+      return {
         error: "Administrative Account Detected: Supreme Admin accounts must sign in via the Admin Console.",
-        role: "CLUB_ADMIN" 
+        role: "CLUB_ADMIN",
       };
     }
 
@@ -112,21 +126,39 @@ export async function loginStudent(formData: FormData) {
 }
 
 export async function generateAdminOTP(formData: FormData) {
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
+  const rawEmail = (formData.get("email") as string) || "";
+  const password = (formData.get("password") as string) || "";
 
-  if (!email || !password) return { error: "Both email and password are required to proceed." };
+  if (!rawEmail || !password) {
+    return { error: "Both email and password are required to proceed." };
+  }
+  if (!isValidEmail(rawEmail)) {
+    return { error: "Invalid email format." };
+  }
 
-  let isEnvAdmin = false;
+  const email = normalizeEmail(rawEmail);
 
-  // --- SECURITY FIX: Supreme Admin Lockout Fix & Strict Verification ---
-  if (email === process.env.ADMIN_EMAIL) {
-    if (password !== process.env.ADMIN_PASSWORD) return { error: "Invalid credentials." };
-    isEnvAdmin = true;
+  // Strict 2FA Dispatch Rate Limit (Stops password spraying & email flooding)
+  const rl = await enforceActionRateLimit(`admin_otp_req_${email}`, 5, 600);
+  if (!rl.success) return { error: rl.error };
+
+  const envAdminEmail = process.env.ADMIN_EMAIL ? normalizeEmail(process.env.ADMIN_EMAIL) : "";
+  const envAdminPassword = process.env.ADMIN_PASSWORD || "";
+
+  if (envAdminEmail && constantTimeEqual(email, envAdminEmail)) {
+    if (!envAdminPassword || !constantTimeEqual(password, envAdminPassword)) {
+      return { error: "Invalid credentials." };
+    }
+    const existingRoot = await prisma.user.findUnique({
+      where: { email },
+      select: { isBlacklisted: true, accountStatus: true },
+    });
+    if (existingRoot && (existingRoot.isBlacklisted || existingRoot.accountStatus !== "ACTIVE")) {
+      return { error: "Access Denied: This administrator account is suspended." };
+    }
   } else {
-    // Normal Club Admin verification
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user || user.role !== "CLUB_ADMIN") {
+    if (!user || user.role !== "CLUB_ADMIN" || user.isBlacklisted || user.accountStatus !== "ACTIVE") {
       return { error: "Access Denied: This account lacks administrative privileges." };
     }
     if (!user.password || !(await bcrypt.compare(password, user.password))) {
@@ -135,45 +167,75 @@ export async function generateAdminOTP(formData: FormData) {
   }
 
   try {
-    // 🟢 SECURITY FIX: Removed 123456 Backdoor. Strict Crypto PRNG for ALL Admins.
-    const token = crypto.randomInt(100000, 999999).toString();
-    const expires = new Date(new Date().getTime() + 10 * 60 * 1000); 
+    // Inclusive upper bound 100000..999999 via 1000000
+    const token = crypto.randomInt(100000, 1000000).toString();
+    const hashedToken = hashEphemeralToken("admin_2fa", email, token);
+    const expires = new Date(Date.now() + 10 * 60 * 1000);
 
     await prisma.twoFactorToken.deleteMany({ where: { email } });
-    await prisma.twoFactorToken.create({ data: { email, token, expires } });
+    const createdToken = await prisma.twoFactorToken.create({
+      data: { email, token: hashedToken, expires },
+    });
 
-    // 🛠️ SMART DEV MODE: Localhost pe OTP seedha VS Code terminal me dikhega
     if (process.env.NODE_ENV !== "production") {
       console.log(`\n========================================`);
       console.log(`🔐 [DEV MODE] ADMIN LOGIN OTP: ${token}`);
       console.log(`========================================\n`);
     }
 
-    // Email dispatch (SMTP fail hone par bhi login block na ho)
     try {
       await sendTwoFactorTokenEmail(email, token);
     } catch (mailErr) {
-      console.error("Mail Dispatch Error (Ignored for Dev Fallback):", mailErr);
+      console.error("Mail Dispatch Error:", mailErr);
+      if (process.env.NODE_ENV === "production") {
+        return { error: "Failed to dispatch 2FA email. Check SMTP settings." };
+      }
     }
 
-    return { 
-      success: true, 
-      message: "A secure verification code has been dispatched. (Check console if in Dev)" 
+    // Issue HMAC Pre-Auth Token so client does NOT hold plaintext password across Step 2
+    const preAuthToken = signScopedAuthToken("pre_auth", email, createdToken.id, 600);
+
+    return {
+      success: true,
+      preAuthToken,
+      message: "A secure 6-digit verification code has been dispatched.",
     };
-  } catch (error) {
+  } catch {
     return { error: "Failed to dispatch the verification code. Please try again." };
   }
 }
 
 export async function verifyAdminOTPAndLogin(formData: FormData) {
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
-  const otp = formData.get("otp") as string;
+  const rawEmail = (formData.get("email") as string) || "";
+  const preAuthToken = (formData.get("preAuthToken") as string) || "";
+  const otp = ((formData.get("otp") as string) || "").trim();
 
-  if (!otp) return { error: "A verification code is required." };
+  if (!rawEmail || !otp || !preAuthToken) {
+    return { error: "Verification session and 6-digit code are required." };
+  }
+  if (!isValidEmail(rawEmail)) {
+    return { error: "Invalid verification payload." };
+  }
 
+  const email = normalizeEmail(rawEmail);
+
+  // Strict OTP Brute-Force Rate Limit (Max 5 verification attempts per 15 mins)
+  const rl = await enforceActionRateLimit(`admin_otp_verify_${email}`, 5, 900);
+  if (!rl.success) return { error: rl.error };
+
+  // Verify Step-1 HMAC preAuthToken
+  const verifiedPreAuth = verifyScopedAuthToken(preAuthToken, "pre_auth", email);
+  if (!verifiedPreAuth) {
+    return { error: "Login session expired. Please re-enter your credentials." };
+  }
+
+  const expectedTokenHash = hashEphemeralToken("admin_2fa", email, otp);
   const existingToken = await prisma.twoFactorToken.findFirst({
-    where: { email, token: otp }
+    where: {
+      id: verifiedPreAuth.ref,
+      email,
+      token: expectedTokenHash,
+    },
   });
 
   if (!existingToken) {
@@ -181,13 +243,31 @@ export async function verifyAdminOTPAndLogin(formData: FormData) {
   }
 
   if (new Date(existingToken.expires) < new Date()) {
+    await prisma.twoFactorToken.deleteMany({ where: { id: existingToken.id } });
     return { error: "The verification code has expired. Please request a new one." };
   }
 
-  await prisma.twoFactorToken.delete({ where: { id: existingToken.id } });
+  // Atomic one-time token consumption
+  const deleted = await prisma.twoFactorToken.deleteMany({
+    where: { id: existingToken.id, token: expectedTokenHash },
+  });
+  if (deleted.count === 0) {
+    return { error: "Verification code already used. Please request a new one." };
+  }
+
+  await recordAuditLog({
+    actorEmail: email,
+    actorRole: "CLUB_ADMIN",
+    action: "ADMIN_2FA_LOGIN",
+    targetType: "Session",
+    metadata: { verifiedAt: new Date().toISOString() },
+  });
+
+  // Short-lived (60s) MFA Proof validated directly inside NextAuth authorize()
+  const mfaProof = signScopedAuthToken("mfa_proof", email, existingToken.id, 60);
 
   try {
-    await signIn("credentials", { email, password, redirectTo: "/admin/dashboard" });
+    await signIn("credentials", { email, mfaProof, redirectTo: "/admin/dashboard" });
   } catch (error) {
     if (error instanceof AuthError) {
       return { error: "Final authentication phase failed. Please verify your credentials." };
@@ -198,67 +278,61 @@ export async function verifyAdminOTPAndLogin(formData: FormData) {
 
 export async function sendPasswordResetLink(formData: FormData) {
   try {
-    const email = formData.get("email") as string;
-    if (!email) return { error: "Email address is required." };
+    const rawEmail = (formData.get("email") as string) || "";
+    if (!rawEmail || !isValidEmail(rawEmail)) {
+      return { error: "Valid email address is required." };
+    }
 
-    // 🟢 SECURITY RATE-LIMIT: Max 3 password reset attempts per 5 minutes per email (Stops email flooding)
-    const rateLimitCheck = await enforceActionRateLimit(`reset_${email.toLowerCase().trim()}`, 3, 300);
+    const email = normalizeEmail(rawEmail);
+
+    const rateLimitCheck = await enforceActionRateLimit(`reset_${email}`, 3, 300);
     if (!rateLimitCheck.success) {
       return { error: rateLimitCheck.error };
     }
 
-    // 1. Locate User
     const user = await prisma.user.findUnique({ where: { email } });
-    
-    // Security Mechanism: Return success even if user is not found to prevent email enumeration attacks
-    if (!user) {
-      return { success: true }; 
+
+    // Prevent email enumeration & block student reset flow for CLUB_ADMIN (.env managed)
+    if (!user || user.role === "CLUB_ADMIN") {
+      return { success: true };
     }
 
-    // 2. Generate Secure Token (15 minutes expiry)
-    const resetToken = crypto.randomBytes(32).toString("hex");
-    const resetTokenExpiry = new Date(Date.now() + 15 * 60 * 1000); 
+    const rawResetToken = crypto.randomBytes(32).toString("hex");
+    const hashedResetToken = hashEphemeralToken("student_pw_reset", "global", rawResetToken);
+    const resetTokenExpiry = new Date(Date.now() + 15 * 60 * 1000);
 
-    // 3. Persist token in the database
     await prisma.user.update({
-      where: { email },
+      where: { id: user.id },
       data: {
-        resetToken,
-        resetTokenExpiry
-      }
+        resetToken: hashedResetToken,
+        resetTokenExpiry,
+      },
     });
 
-    // 4. Construct Reset URL
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-    const resetUrl = `${appUrl}/reset-password?token=${resetToken}`;
+    const resetUrl = `${appUrl}/reset-password?token=${rawResetToken}`;
 
-    // 5. Production SMTP Dispatch
-    const senderEmail = process.env.GMAIL_EMAIL || process.env.EMAIL_USER || process.env.ADMIN_EMAIL;
-    const mailOptions = {
-      from: `"CyberKrisp Security" <${senderEmail}>`,
+    const brandedHtml = buildBrandedEmailHtml({
+      preset: "SECURITY_CODE",
+      badgeText: "Password Reset",
+      title: "Reset Your Portal Password",
+      subtitle: "Valid for 15 minutes",
+      bodyHtml: `
+        <p style="margin:0 0 14px 0;">Hello,</p>
+        <p style="margin:0 0 14px 0;">We received a password reset request for your CyberKrisp Student Portal account. Use the button below to choose a new password. This link stays valid for <strong>15 minutes</strong>.</p>
+      `,
+      ctaLabel: "Choose New Password",
+      ctaUrl: resetUrl,
+      footerNote: "If you did not request a password change, you can ignore this email — your account remains protected.",
+    });
+
+    await sendClubEmail({
       to: email,
-      subject: "Action Required: Reset Your Password",
-      html: `
-        <div style="font-family: system-ui, -apple-system, sans-serif; max-w: 500px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
-          <h2 style="color: #0F2547; margin-bottom: 16px;">Password Reset Request</h2>
-          <p style="color: #475569; font-size: 15px; line-height: 1.6;">
-            We received a request to reset your password for the CyberKrisp Student Portal. Click the secure link below to set a new password. <strong>This link is valid for exactly 15 minutes.</strong>
-          </p>
-          <div style="text-align: center; margin: 32px 0;">
-            <a href="${resetUrl}" style="background-color: #2563EB; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">
-              Reset My Password
-            </a>
-          </div>
-          <p style="color: #64748b; font-size: 12px; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
-            If you did not request this password reset, please ignore this email or contact the club administrators. Your account remains secure.
-          </p>
-        </div>
-      `
-    };
+      subject: "Reset your CyberKrisp Student Portal password",
+      html: brandedHtml,
+    });
 
-    await transporter.sendMail(mailOptions);
     return { success: true };
-
   } catch (error) {
     console.error("Forgot Password SMTP Error:", error);
     return { error: "Failed to dispatch the reset email. Please try again later." };
@@ -267,46 +341,42 @@ export async function sendPasswordResetLink(formData: FormData) {
 
 export async function resetPassword(formData: FormData) {
   try {
-    const token = formData.get("token") as string;
-    const password = formData.get("password") as string;
+    const rawToken = (formData.get("token") as string) || "";
+    const password = (formData.get("password") as string) || "";
 
-    if (!token || !password) return { error: "Invalid request payload." };
+    if (!rawToken || !password) return { error: "Invalid request payload." };
 
-    // 🟢 P2 SECURITY FIX: Enforce same strong regex on password resets (CWE-521)
-    const strongPasswordRegex = /^(?=.*[A-Z])(?=.*[!@#$\%^&*]).{8,25}$/;
-    if (!strongPasswordRegex.test(password)) {
-      return { 
-        error: "Password must be between 8 and 25 characters, and include at least 1 uppercase letter and 1 special character (!@#$%^&*)." 
+    if (!STRONG_PASSWORD_REGEX.test(password)) {
+      return {
+        error: "Password must be between 8 and 25 characters, and include at least 1 uppercase letter and 1 special character (!@#$%^&*).",
       };
     }
 
-    // 1. Find user with matching token that has NOT expired
+    const hashedToken = hashEphemeralToken("student_pw_reset", "global", rawToken);
+
     const user = await prisma.user.findFirst({
       where: {
-        resetToken: token,
-        resetTokenExpiry: { gt: new Date() } // Ensures current time is less than expiry
-      }
+        OR: [{ resetToken: hashedToken }, { resetToken: rawToken }],
+        resetTokenExpiry: { gt: new Date() },
+      },
     });
 
-    if (!user) {
+    if (!user || user.role === "CLUB_ADMIN") {
       return { error: "This reset link is invalid or has expired. Please request a new one." };
     }
 
-    // 2. Hash the new password securely
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 3. Update the user record and nullify the token to prevent reuse
     await prisma.user.update({
       where: { id: user.id },
       data: {
         password: hashedPassword,
         resetToken: null,
-        resetTokenExpiry: null
-      }
+        resetTokenExpiry: null,
+      },
     });
 
     return { success: true, message: "Password updated successfully. You can now log in." };
-
   } catch (error) {
     console.error("Password Reset Execution Error:", error);
     return { error: "An error occurred while resetting your password. Please try again." };

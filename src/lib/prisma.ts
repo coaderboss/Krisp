@@ -4,11 +4,20 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
-// 🟢 FIX: Invalidate cached Prisma instance if newer models (like submissionTag) are missing
-if (globalForPrisma.prisma && !(globalForPrisma.prisma as any).submissionTag) {
+// Invalidate cached dev Prisma client if newer models (auditLog, notification, submissionTag) are missing
+if (
+  globalForPrisma.prisma &&
+  (
+    !(globalForPrisma.prisma as unknown as Record<string, unknown>).submissionTag ||
+    !(globalForPrisma.prisma as unknown as Record<string, unknown>).auditLog ||
+    !(globalForPrisma.prisma as unknown as Record<string, unknown>).notification
+  )
+) {
   try {
-    (globalForPrisma.prisma as any).$disconnect?.().catch(() => {});
-  } catch (e) {}
+    globalForPrisma.prisma.$disconnect?.().catch(() => {});
+  } catch {
+    // ignore disconnect errors during hot reload
+  }
   globalForPrisma.prisma = undefined;
 }
 
@@ -21,4 +30,3 @@ export const prisma =
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 
 export default prisma;
-

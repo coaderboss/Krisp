@@ -70,3 +70,95 @@ export async function enforceActionRateLimit(
 
   return { success: true };
 }
+
+function getDailyQuotaKey(prefix: string): string {
+  const day = new Date().toISOString().slice(0, 10);
+  return `cb_quota_${prefix}_${day}`;
+}
+
+export interface DailyQuotaStatus {
+  allowed: boolean;
+  used: number;
+  limit: number;
+  remaining: number;
+  source: "redis" | "memory";
+}
+
+export async function getDailyQuotaUsage(prefix: string, limit: number = 480): Promise<DailyQuotaStatus> {
+  const key = getDailyQuotaKey(prefix);
+  if (redisClient) {
+    try {
+      const val = await redisClient.get<number>(key);
+      const used = Number(val) || 0;
+      const remaining = Math.max(0, limit - used);
+      return { allowed: used < limit, used, limit, remaining, source: "redis" };
+    } catch (err) {
+      console.warn(`[Quota] Redis read failed on '${key}', using memory fallback:`, err);
+    }
+  }
+
+  const now = Date.now();
+  const entry = memoryStore.get(key);
+  const used = entry && now < entry.expiresAt ? entry.count : 0;
+  const remaining = Math.max(0, limit - used);
+  return { allowed: used < limit, used, limit, remaining, source: "memory" };
+}
+
+export async function consumeDailyQuota(
+  prefix: string,
+  amount: number = 1,
+  limit: number = 480
+): Promise<DailyQuotaStatus> {
+  const cleanAmount = Math.max(1, Math.floor(amount));
+  const key = getDailyQuotaKey(prefix);
+
+  if (redisClient) {
+    try {
+      const current = Number(await redisClient.get<number>(key)) || 0;
+      if (current + cleanAmount > limit) {
+        return {
+          allowed: false,
+          used: current,
+          limit,
+          remaining: Math.max(0, limit - current),
+          source: "redis",
+        };
+      }
+      const next = await redisClient.incrby(key, cleanAmount);
+      if (next === cleanAmount) {
+        await redisClient.expire(key, 86400);
+      }
+      return {
+        allowed: true,
+        used: next,
+        limit,
+        remaining: Math.max(0, limit - next),
+        source: "redis",
+      };
+    } catch (err) {
+      console.warn(`[Quota] Redis incr failed on '${key}', using memory fallback:`, err);
+    }
+  }
+
+  const now = Date.now();
+  const entry = memoryStore.get(key);
+  const current = entry && now < entry.expiresAt ? entry.count : 0;
+  if (current + cleanAmount > limit) {
+    return {
+      allowed: false,
+      used: current,
+      limit,
+      remaining: Math.max(0, limit - current),
+      source: "memory",
+    };
+  }
+  const next = current + cleanAmount;
+  memoryStore.set(key, { count: next, expiresAt: now + 86400 * 1000 });
+  return {
+    allowed: true,
+    used: next,
+    limit,
+    remaining: Math.max(0, limit - next),
+    source: "memory",
+  };
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { 
   LayoutDashboard, 
   Users, 
@@ -19,110 +19,215 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import OverviewTab from "@/components/admin/OverviewTab";
 import TeamTab from "@/components/admin/TeamTab";
+import { useAdminUI } from "@/components/admin/AdminUIProvider";
+import { SubTabPillBar, type SubTabOption } from "@/components/admin/MotionPrimitives";
 import { getPendingRequests, approveRequest, rejectRequest } from "@/actions/requests";
-import { fetchTeamData } from "@/actions/team";
+import { getTeamSummaryCounts } from "@/actions/team";
 import { getLiveAdminSession } from "@/actions/attendance";
 import { getAllFormsAdmin } from "@/actions/settings";
 import { getOrCreateCurrentSlot } from "@/actions/admin";
+
+interface DashboardSlotSummary {
+  id: string;
+  theme?: string | null;
+  selectedTrainees?: { id: string }[];
+}
+
+interface PendingReqItem {
+  id: string;
+  actionType: string;
+  payload: string | Record<string, unknown>;
+  createdAt: Date | string;
+  executive?: { name?: string | null; email?: string | null } | null;
+}
+
+interface FormFieldItem {
+  fieldName: string;
+  fieldLabel: string;
+  fieldType: string;
+  isRequired?: boolean;
+  isHighlighted?: boolean;
+  isTopicField?: boolean;
+  placeholder?: string | null;
+  maxLength?: number | null;
+  isMultiSelect?: boolean;
+  options?: unknown;
+}
+
+interface DashboardFormItem {
+  id: string;
+  title?: string | null;
+  description?: string | null;
+  instructionText?: string | null;
+  isMaster?: boolean;
+  hasDeclaration?: boolean;
+  declarationText?: string | null;
+  questions?: FormFieldItem[];
+}
+
+interface ParsedUpdateFormPayload {
+  formId?: string;
+  title?: string;
+  description?: string;
+  instructionText?: string;
+  isMaster?: boolean;
+  hasDeclaration?: boolean;
+  declarationText?: string;
+  fields?: FormFieldItem[];
+}
 
 export default function AdminDashboardPage() {
   const [subTab, setSubTab] = useState<"OVERVIEW" | "TEAM" | "INBOX">("OVERVIEW");
 
   // Dynamic state for live governance and notifications
-  const [slot, setSlot] = useState<any>(null);
-  const [pendingRequests, setPendingRequests] = useState<any[]>([]);
+  const [slot, setSlot] = useState<DashboardSlotSummary | null>(null);
+  const [pendingRequests, setPendingRequests] = useState<PendingReqItem[]>([]);
   const [pendingTeamCount, setPendingTeamCount] = useState<number>(0);
   const [isLiveSessionActive, setIsLiveSessionActive] = useState<boolean>(false);
-  const [formFields, setFormFields] = useState<any[]>([]);
-  const [allForms, setAllForms] = useState<any[]>([]);
+  const [allForms, setAllForms] = useState<DashboardFormItem[]>([]);
   
   // Interactive UI states
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [loadingReqId, setLoadingReqId] = useState<string>("");
-  const [viewingPayload, setViewingPayload] = useState<any | null>(null);
-  const [toast, setToast] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [viewingPayload, setViewingPayload] = useState<PendingReqItem | null>(null);
+  const { notify } = useAdminUI();
 
-  function notify(text: string, type: "success" | "error" = "success") {
-    setToast({ text, type });
-    setTimeout(() => setToast(null), 4500);
-  }
-
-  // Load live counts and data on mount & inspect URL tab
   useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("cb:pending-requests-updated", { detail: pendingRequests.length })
+    );
+  }, [pendingRequests.length]);
+
+  useEffect(() => {
+    if (!viewingPayload) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setViewingPayload(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewingPayload]);
+
+  const changeSubTab = useCallback((tab: "OVERVIEW" | "TEAM" | "INBOX") => {
+    setSubTab(tab);
     if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const tabParam = params.get("tab")?.toUpperCase();
-      if (tabParam === "INBOX" || tabParam === "TEAM" || tabParam === "OVERVIEW") {
-        setSubTab(tabParam as any);
-      }
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", tab);
+      window.history.replaceState(null, "", url.toString());
+      window.dispatchEvent(new CustomEvent("cb:admin-tab-changed", { detail: tab }));
     }
-    loadDashboardData();
   }, []);
 
-  async function loadDashboardData() {
+  const loadSlotData = useCallback(async () => {
+    const currentSlot = await getOrCreateCurrentSlot();
+    if (currentSlot) setSlot(currentSlot);
+  }, []);
+
+  const loadRequests = useCallback(async () => {
+    const res = await getPendingRequests();
+    if (!res?.success) {
+      throw new Error(res?.error || "Failed to fetch approval requests");
+    }
+    setPendingRequests(res.data || []);
+  }, []);
+
+  const loadTeamData = useCallback(async () => {
+    const res = await getTeamSummaryCounts();
+    if (!res?.success || !res.data) {
+      throw new Error(res?.error || "Failed to fetch team access summary");
+    }
+    setPendingTeamCount(res.data.pendingCount);
+  }, []);
+
+  const checkLiveAttendance = useCallback(async () => {
+    const sessRes = await getLiveAdminSession();
+    if (!sessRes?.success) {
+      throw new Error("Failed to check attendance session");
+    }
+    setIsLiveSessionActive(Boolean(sessRes.data && sessRes.data.isActive));
+  }, []);
+
+  const loadFormSchema = useCallback(async () => {
+    const formsRes = await getAllFormsAdmin();
+    if (!formsRes?.success) {
+      throw new Error(formsRes?.error || "Failed to fetch form schemas");
+    }
+    setAllForms(formsRes.data || []);
+  }, []);
+
+  const loadDashboardData = useCallback(async () => {
     setIsSyncing(true);
     try {
-      await Promise.all([
+      const results = await Promise.allSettled([
         loadRequests(),
         loadTeamData(),
         checkLiveAttendance(),
         loadFormSchema(),
         loadSlotData()
       ]);
+      const failed = results.filter((r) => r.status === "rejected");
+      if (failed.length > 0) {
+        notify(`Partial sync issue (${failed.length} loader(s) failed). Try Refresh.`, "error");
+      }
     } finally {
       setIsSyncing(false);
     }
-  }
+  }, [checkLiveAttendance, loadFormSchema, loadRequests, loadSlotData, loadTeamData, notify]);
 
-  async function loadSlotData() {
-    try {
-      const currentSlot = await getOrCreateCurrentSlot();
-      if (currentSlot) setSlot(currentSlot);
-    } catch {}
-  }
-
-  async function loadRequests() {
-    try {
-      const res = await getPendingRequests();
-      if (res?.success && res.data) {
-        setPendingRequests(res.data);
+  // Load live counts and data on mount & listen to sidebar / palette navigation
+  useEffect(() => {
+    let active = true;
+    const syncFromUrl = () => {
+      if (typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab")?.toUpperCase();
+      if (tabParam === "INBOX" || tabParam === "TEAM" || tabParam === "OVERVIEW") {
+        setSubTab(tabParam);
       }
-    } catch {}
-  }
+    };
+    queueMicrotask(() => {
+      if (!active) return;
+      syncFromUrl();
+      loadDashboardData();
+    });
 
-  async function loadTeamData() {
-    try {
-      const res = await fetchTeamData();
-      if (res?.success && res.data) {
-        const pending = res.data.filter((u: any) => u.role === "EXECUTIVE" && !u.isApproved).length;
-        setPendingTeamCount(pending);
+    const onAdminNavigate = (event: Event) => {
+      const custom = event as CustomEvent<{ path?: string; tab?: string }>;
+      const t = (custom.detail?.tab || "").toUpperCase();
+      if (t === "OVERVIEW" || t === "TEAM" || t === "INBOX") {
+        setSubTab(t);
       }
-    } catch {}
-  }
+    };
 
-  async function checkLiveAttendance() {
-    try {
-      const sessRes = await getLiveAdminSession();
-      if (sessRes?.success && sessRes.data && sessRes.data.isActive) {
-        setIsLiveSessionActive(true);
-      } else {
-        setIsLiveSessionActive(false);
-      }
-    } catch {}
-  }
+    window.addEventListener("cb:admin-navigate", onAdminNavigate);
+    window.addEventListener("popstate", syncFromUrl);
+    return () => {
+      active = false;
+      window.removeEventListener("cb:admin-navigate", onAdminNavigate);
+      window.removeEventListener("popstate", syncFromUrl);
+    };
+  }, [loadDashboardData]);
 
-  async function loadFormSchema() {
-    try {
-      const formsRes = await getAllFormsAdmin();
-      if (formsRes?.success && formsRes.data) {
-        setAllForms(formsRes.data);
-        const master = formsRes.data.find((f: any) => f.isMaster) || formsRes.data[0];
-        if (master?.questions) {
-          setFormFields(master.questions);
+  // Pre-parse pending request payloads once in O(N) instead of repeated inline JSON.parse
+  const parsedRequestPayloads = useMemo(() => {
+    const map = new Map<string, ParsedUpdateFormPayload | null>();
+    for (const req of pendingRequests) {
+      if (typeof req.payload === "string") {
+        try {
+          map.set(req.id, JSON.parse(req.payload) as ParsedUpdateFormPayload);
+        } catch {
+          map.set(req.id, null);
         }
+      } else {
+        map.set(req.id, (req.payload as ParsedUpdateFormPayload) ?? null);
       }
-    } catch {}
-  }
+    }
+    return map;
+  }, [pendingRequests]);
+
+  // O(1) lookup map of existing live forms for Diff Viewer
+  const formsByIdMap = useMemo(() => {
+    return new Map<string, DashboardFormItem>(allForms.map((f) => [f.id, f]));
+  }, [allForms]);
 
   // Live approval execution with in-memory update
   async function handleApprove(id: string) {
@@ -133,7 +238,7 @@ export default function AdminDashboardPage() {
         setPendingRequests((prev) => prev.filter((req) => req.id !== id));
         setViewingPayload(null);
         notify(res.message || "Request approved and executed successfully!", "success");
-        loadDashboardData();
+        await loadDashboardData();
       } else {
         notify(res.error || "Approval execution failed", "error");
       }
@@ -163,103 +268,66 @@ export default function AdminDashboardPage() {
     }
   }
 
+  const dashboardTabs: SubTabOption<"OVERVIEW" | "TEAM" | "INBOX">[] = [
+    { key: "OVERVIEW", label: "Command Center", icon: LayoutDashboard },
+    {
+      key: "TEAM",
+      label: "Team Access",
+      icon: Users,
+      badgeCount: pendingTeamCount,
+      badgeTone: "blue",
+    },
+    {
+      key: "INBOX",
+      label: "Review Inbox",
+      icon: Bell,
+      badgeCount: pendingRequests.length,
+      badgeTone: "amber",
+    },
+  ];
+
   return (
-    <div className="w-full space-y-6 pb-12 selection:bg-purple-500 selection:text-white">
-      
-      {/* Toast Notification Container */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div 
-            initial={{ opacity: 0, y: -20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.95 }}
-            className="fixed top-6 left-1/2 -translate-x-1/2 z-[110] max-w-lg w-[90%] px-4"
-          >
-            <div className={`p-4 rounded-2xl text-xs font-black shadow-xl border flex items-center justify-between gap-3 backdrop-blur-md ${
-              toast.type === "success" 
-                ? "bg-emerald-500/95 text-white border-emerald-400 shadow-emerald-500/20" 
-                : "bg-red-500/95 text-white border-red-400 shadow-red-500/20"
-            }`}>
-              <div className="flex items-center gap-2">
-                {toast.type === "success" ? <CheckCircle className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
-                <span>{toast.text}</span>
-              </div>
-              <button onClick={() => setToast(null)} className="p-1 hover:bg-white/20 rounded-lg transition-colors">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+    <div className="w-full space-y-5 pb-8 selection:bg-blue-600 selection:text-white">
+      <div className="lg:hidden">
+        <SubTabPillBar
+          layoutGroupId="dashboard-tabs"
+          options={dashboardTabs}
+          activeKey={subTab}
+          onChange={changeSubTab}
+          rightSlot={
+            <button
+              onClick={loadDashboardData}
+              disabled={isSyncing}
+              title="Sync all governance states without reload"
+              className="shrink-0 p-2 text-xs font-bold text-slate-600 hover:text-blue-600 hover:bg-white rounded-xl transition-all flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-blue-600" : ""}`} />
+            </button>
+          }
+        />
+      </div>
 
-      {/* Sub-Tab Secondary Navigation Bar */}
-      <div className="w-full clay-card p-2 sm:p-2.5 flex items-center justify-between gap-2 border border-white/80 shadow-md">
-        <div className="overflow-x-auto no-scrollbar scroll-smooth flex items-center gap-1.5 sm:gap-2 flex-nowrap w-full">
-          
-          {/* SUB-TAB 1: COMMAND OVERVIEW */}
-          <button 
-            onClick={() => setSubTab("OVERVIEW")} 
-            className={`shrink-0 px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              subTab === "OVERVIEW" 
-                ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-500/25 scale-[1.02]" 
-                : "text-slate-600 hover:text-purple-600 hover:bg-white/60"
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Command Center</span>
-          </button>
-
-          {/* SUB-TAB 2: TEAM REGISTRY */}
-          <button 
-            onClick={() => setSubTab("TEAM")} 
-            className={`shrink-0 px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              subTab === "TEAM" 
-                ? "bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-md shadow-cyan-500/25 scale-[1.02]" 
-                : "text-slate-600 hover:text-blue-600 hover:bg-white/60"
-            }`}
-          >
-            <Users className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Team Access</span>
-            {pendingTeamCount > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black animate-pulse ${
-                subTab === "TEAM" ? "bg-amber-400 text-slate-900 shadow-sm" : "bg-amber-100 text-amber-800 border border-amber-300"
-              }`}>
-                {pendingTeamCount} pending
-              </span>
-            )}
-          </button>
-
-          {/* SUB-TAB 3: GOVERNANCE INBOX */}
-          <button 
-            onClick={() => setSubTab("INBOX")} 
-            className={`shrink-0 ml-auto px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-2xl transition-all flex items-center gap-2 ${
-              subTab === "INBOX" 
-                ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-md shadow-amber-500/25 scale-[1.02]" 
-                : "text-slate-600 hover:text-amber-600 hover:bg-white/60"
-            }`}
-          >
-            <Bell className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap hidden sm:inline">Review Inbox</span>
-            {pendingRequests.length > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                subTab === "INBOX" ? "bg-white text-amber-700 shadow-sm" : "bg-red-500 text-white animate-bounce"
-              }`}>
-                {pendingRequests.length}
-              </span>
-            )}
-          </button>
-
-          {/* QUICK SYNC DATA BUTTON */}
-          <button
-            onClick={loadDashboardData}
-            disabled={isSyncing}
-            title="Sync all governance states without reload"
-            className="shrink-0 p-2 sm:px-3 sm:py-2 text-xs font-bold text-slate-600 hover:text-purple-600 hover:bg-white/70 rounded-2xl transition-all flex items-center gap-1.5"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-purple-600" : ""}`} />
-            <span className="hidden md:inline text-[11px] font-extrabold">Sync</span>
-          </button>
+      <div className="hidden lg:flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-black text-[#0F2547] tracking-tight">
+            {subTab === "OVERVIEW" ? "Command Center" : subTab === "TEAM" ? "Team & Access Control" : "Executive Approvals Inbox"}
+          </h2>
+          <p className="text-[11px] font-semibold text-slate-500">
+            {subTab === "OVERVIEW"
+              ? "Live telemetry, club event schedule & security governance."
+              : subTab === "TEAM"
+              ? "Manage executive clearances, promotions & user registry."
+              : "Inspect change diffs and approve or reject executive submissions."}
+          </p>
         </div>
+        <button
+          onClick={loadDashboardData}
+          disabled={isSyncing}
+          className="px-3.5 py-2 text-xs font-bold text-slate-600 bg-white hover:text-blue-600 rounded-xl border border-slate-200/80 shadow-2xs transition-all flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-blue-600" : ""}`} />
+          <span>{isSyncing ? "Syncing..." : "Sync Data"}</span>
+        </button>
       </div>
 
       {/* Conditionally Rendered Sub-Modules */}
@@ -267,7 +335,7 @@ export default function AdminDashboardPage() {
         {subTab === "OVERVIEW" && (
           <OverviewTab 
             slot={slot}
-            onNavigateToTab={(tab: any) => setSubTab(tab)}
+            onNavigateToTab={changeSubTab}
             pendingRequestsCount={pendingRequests.length}
             pendingTeamCount={pendingTeamCount}
             isLiveSessionActive={isLiveSessionActive}
@@ -281,8 +349,13 @@ export default function AdminDashboardPage() {
         )}
 
         {subTab === "INBOX" && (
-          <div className="clay-card p-5 sm:p-8 space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-blue-200/50 gap-3">
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+            className="saas-card p-5 sm:p-8 space-y-6"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200/70 gap-3">
               <div>
                 <span className="clay-badge-amber text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider inline-block mb-1">
                   Governance Pipeline
@@ -296,10 +369,20 @@ export default function AdminDashboardPage() {
                   Pending: <strong className="text-amber-600">{pendingRequests.length}</strong>
                 </span>
                 <button
-                  onClick={loadRequests}
+                  onClick={async () => {
+                    setIsSyncing(true);
+                    try {
+                      await loadRequests();
+                    } catch {
+                      notify("Failed to refresh inbox requests", "error");
+                    } finally {
+                      setIsSyncing(false);
+                    }
+                  }}
+                  disabled={isSyncing}
                   className="clay-btn px-3 py-1.5 text-xs font-bold text-slate-600 flex items-center gap-1.5"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-amber-600" : ""}`} /> Refresh
                 </button>
               </div>
             </div>
@@ -307,7 +390,7 @@ export default function AdminDashboardPage() {
             <div className="space-y-4">
               {pendingRequests.length > 0 ? (
                 pendingRequests.map((req) => (
-                  <div key={req.id} className="clay-card p-4 sm:p-5 flex flex-col md:flex-row gap-4 justify-between items-start md:items-center border border-white hover:border-blue-200 transition-all">
+                  <div key={req.id} className="saas-card p-4 sm:p-5 flex flex-col md:flex-row gap-4 justify-between items-start md:items-center hover:border-blue-300/70 transition-all">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-black uppercase rounded-lg">
@@ -320,8 +403,7 @@ export default function AdminDashboardPage() {
 
                       {/* Display Target Form Preview */}
                       {(() => {
-                        let parsedData: any = null;
-                        try { parsedData = JSON.parse(req.payload); } catch (e) {}
+                        const parsedData = parsedRequestPayloads.get(req.id);
                         if (req.actionType === "UPDATE_FORM" && parsedData) {
                           return (
                             <div className="flex items-center gap-2 mt-1">
@@ -379,14 +461,31 @@ export default function AdminDashboardPage() {
                 </div>
               )}
             </div>
-          </div>
+          </motion.div>
         )}
       </div>
 
       {/* SMART PAYLOAD PREVIEW MODAL (DIFF VIEWER) */}
-      {viewingPayload && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-3 sm:p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] sm:max-h-[85vh] flex flex-col overflow-hidden clay-card border border-white">
+      <AnimatePresence>
+        {viewingPayload && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Executive request changes diff viewer"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setViewingPayload(null)}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 backdrop-blur-sm p-3 sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] sm:max-h-[85vh] flex flex-col overflow-hidden border border-slate-200/80"
+            >
             
             {/* Modal Header */}
             <div className="bg-slate-50 p-4 sm:p-6 border-b border-slate-200 flex items-center justify-between z-10">
@@ -398,11 +497,8 @@ export default function AdminDashboardPage() {
                   <h3 className="text-base sm:text-lg font-black text-[#0F2547]">Changes Diff Viewer</h3>
                 </div>
                 {(() => {
-                  let isMasterPayload = false;
-                  try {
-                    const parsed = JSON.parse(viewingPayload.payload);
-                    isMasterPayload = parsed.isMaster;
-                  } catch(e) {}
+                  const parsed = parsedRequestPayloads.get(viewingPayload.id);
+                  const isMasterPayload = Boolean(parsed?.isMaster);
                   return (
                     <p className="text-xs text-slate-500 mt-2 flex items-center gap-2 font-medium">
                       <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest ${isMasterPayload ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-600 border border-slate-200'}`}>
@@ -414,55 +510,91 @@ export default function AdminDashboardPage() {
                 })()}
               </div>
               <button 
-                onClick={() => setViewingPayload(null)} 
+                onClick={() => setViewingPayload(null)}
+                aria-label="Close preview"
                 className="w-9 h-9 rounded-2xl bg-white border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600 flex items-center justify-center transition-colors font-bold shadow-sm"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Modal Body */}
             <div className="p-4 sm:p-6 overflow-y-auto flex-1 bg-slate-50/50 space-y-4">
               {(() => {
-                let data: any = null;
-                try { data = JSON.parse(viewingPayload.payload); } 
-                catch (e) { return <div className="text-red-500 font-bold text-sm">Failed to parse payload data.</div>; }
+                const data = parsedRequestPayloads.get(viewingPayload.id);
+                if (!data) {
+                  return <div className="text-red-500 font-bold text-sm">Failed to parse payload data.</div>;
+                }
 
                 if (viewingPayload.actionType === "UPDATE_FORM") {
-                  const targetLiveForm = allForms.find((f: any) => f.id === data.formId) || allForms.find((f: any) => f.isMaster) || allForms[0];
-                  const liveFields = targetLiveForm?.questions || formFields || [];
+                  const targetLiveForm = data.formId ? formsByIdMap.get(data.formId) : undefined;
+                  const liveFields = targetLiveForm?.questions || [];
                   const proposedFields = data.fields || [];
 
-                  const liveMap = new Map<string, any>(liveFields.map((f: any) => [f.fieldName, f]));
-                  const proposedMap = new Map<string, any>(proposedFields.map((f: any) => [f.fieldName, f]));
+                  const liveMap = new Map<string, FormFieldItem>(liveFields.map((f) => [f.fieldName, f]));
+                  const proposedMap = new Map<string, FormFieldItem>(proposedFields.map((f) => [f.fieldName, f]));
 
                   // Find Deleted Fields
-                  const deletedFields = liveFields.filter((f: any) => !proposedMap.has(f.fieldName));
+                  const deletedFields = liveFields.filter((f) => !proposedMap.has(f.fieldName));
 
-                  // Find New & Modified Fields
-                  const comparedFields = proposedFields.map((prop: any) => {
-                    const live = liveMap.get(prop.fieldName) as any;
-                    if (!live) return { ...prop, diffStatus: "NEW" };
+                  const serializeOpts = (val: unknown) => {
+                    if (Array.isArray(val)) return JSON.stringify(val);
+                    if (typeof val === "string") return val;
+                    if (val && typeof val === "object") return JSON.stringify(val);
+                    return "";
+                  };
+
+                  // Find New & Modified Fields (comparing full question metadata)
+                  const comparedFields = proposedFields.map((prop) => {
+                    const live = liveMap.get(prop.fieldName);
+                    if (!live) return { ...prop, diffStatus: "NEW" as const, changes: [] as string[], oldLive: undefined };
                     
-                    const isModified = 
-                      live.fieldLabel !== prop.fieldLabel || 
-                      live.fieldType !== prop.fieldType || 
-                      live.isRequired !== prop.isRequired || 
-                      live.isHighlighted !== prop.isHighlighted;
-                    
-                    return { ...prop, diffStatus: isModified ? "MODIFIED" : "UNCHANGED", oldLive: live };
+                    const changes: string[] = [];
+                    if (live.fieldLabel !== prop.fieldLabel) changes.push(`Label: "${live.fieldLabel}" -> "${prop.fieldLabel}"`);
+                    if (live.fieldType !== prop.fieldType) changes.push(`Type: ${live.fieldType} -> ${prop.fieldType}`);
+                    if (Boolean(live.isRequired) !== Boolean(prop.isRequired)) changes.push(`Required: ${Boolean(live.isRequired) ? "Yes" : "No"} -> ${Boolean(prop.isRequired) ? "Yes" : "No"}`);
+                    if (Boolean(live.isHighlighted) !== Boolean(prop.isHighlighted)) changes.push(`Vault Pin: ${Boolean(live.isHighlighted) ? "Pinned" : "Off"} -> ${Boolean(prop.isHighlighted) ? "Pinned" : "Off"}`);
+                    if (Boolean(live.isTopicField) !== Boolean(prop.isTopicField)) changes.push(`Topic Field: ${Boolean(live.isTopicField) ? "Yes" : "No"} -> ${Boolean(prop.isTopicField) ? "Yes" : "No"}`);
+                    if ((live.placeholder || "") !== (prop.placeholder || "")) changes.push("Placeholder/Config updated");
+                    if ((live.maxLength ?? null) !== (prop.maxLength ?? null)) changes.push(`Max Length: ${live.maxLength ?? "None"} -> ${prop.maxLength ?? "None"}`);
+                    if (Boolean(live.isMultiSelect) !== Boolean(prop.isMultiSelect)) changes.push(`Multi-Select: ${Boolean(live.isMultiSelect) ? "Yes" : "No"} -> ${Boolean(prop.isMultiSelect) ? "Yes" : "No"}`);
+                    if (serializeOpts(live.options) !== serializeOpts(prop.options)) changes.push("Options updated");
+
+                    return { ...prop, diffStatus: changes.length > 0 ? ("MODIFIED" as const) : ("UNCHANGED" as const), oldLive: live, changes };
                   });
+
+                  const metadataChanges: string[] = [];
+                  if (!targetLiveForm) {
+                    metadataChanges.push(`Creating brand-new form: "${data.title || "Untitled Form"}"`);
+                  } else {
+                    if ((targetLiveForm.title || "") !== (data.title || "")) metadataChanges.push(`Title: "${targetLiveForm.title || ""}" -> "${data.title || ""}"`);
+                    if ((targetLiveForm.description || "") !== (data.description || "")) metadataChanges.push("Description changed");
+                    if ((targetLiveForm.instructionText || "") !== (data.instructionText || "")) metadataChanges.push("Instructions updated");
+                    if (Boolean(targetLiveForm.hasDeclaration) !== Boolean(data.hasDeclaration)) metadataChanges.push(`Declaration: ${targetLiveForm.hasDeclaration ? "Enabled" : "Disabled"} -> ${data.hasDeclaration ? "Enabled" : "Disabled"}`);
+                    if ((targetLiveForm.declarationText || "") !== (data.declarationText || "")) metadataChanges.push("Declaration text updated");
+                  }
 
                   return (
                     <div className="space-y-4">
+                      {metadataChanges.length > 0 && (
+                        <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 space-y-1.5">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-blue-700">Form Metadata Changes</span>
+                          <ul className="text-xs font-bold text-slate-700 space-y-1 list-disc pl-4">
+                            {metadataChanges.map((item, i) => (
+                              <li key={i}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
                       <div className="flex items-center gap-4 text-xs font-black text-slate-500 uppercase tracking-wider pb-2 border-b border-slate-200">
                         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Added</span>
                         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span> Modified</span>
                         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500"></span> Deleted</span>
                       </div>
 
-                      {comparedFields.map((field: any, idx: number) => (
-                        <div key={idx} className={`p-4 rounded-2xl border flex items-start gap-4 shadow-sm transition-all
+                      {comparedFields.map((field, idx) => (
+                        <div key={field.fieldName || idx} className={`p-4 rounded-2xl border flex items-start gap-4 shadow-sm transition-all
                           ${field.diffStatus === "NEW" ? "bg-emerald-50/70 border-emerald-300" : 
                             field.diffStatus === "MODIFIED" ? "bg-amber-50/50 border-amber-300" : "bg-white border-slate-200"}`}>
                           
@@ -484,20 +616,23 @@ export default function AdminDashboardPage() {
                               <span className="text-[10px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded-md border border-slate-200">Type: {field.fieldType}</span>
                               {field.isRequired && <span className="text-[10px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-md border border-red-200">Required</span>}
                               {field.isHighlighted && <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">📌 Pinned to Vault</span>}
+                              {field.isMultiSelect && <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">Multi-Select</span>}
                             </div>
 
-                            {field.diffStatus === "MODIFIED" && field.oldLive && (
+                            {field.diffStatus === "MODIFIED" && field.changes?.length > 0 && (
                               <div className="mt-3 p-2.5 bg-white/80 border border-amber-200 rounded-xl text-xs flex flex-col gap-1">
-                                <span className="text-slate-400 font-black uppercase text-[9px] tracking-wider">Previous State:</span>
-                                <span className="text-slate-600 line-through">{field.oldLive.fieldLabel} ({field.oldLive.fieldType})</span>
+                                <span className="text-slate-400 font-black uppercase text-[9px] tracking-wider">Changed Properties:</span>
+                                {field.changes.map((chg: string, cIdx: number) => (
+                                  <span key={cIdx} className="text-slate-700 font-medium">{chg}</span>
+                                ))}
                               </div>
                             )}
                           </div>
                         </div>
                       ))}
 
-                      {deletedFields.map((field: any, idx: number) => (
-                        <div key={`del-${idx}`} className="p-4 rounded-2xl border border-red-200 bg-red-50/60 flex items-start gap-4">
+                      {deletedFields.map((field, idx) => (
+                        <div key={`del-${field.fieldName || idx}`} className="p-4 rounded-2xl border border-red-200 bg-red-50/60 flex items-start gap-4">
                           <div className="p-2.5 rounded-xl bg-red-100 text-red-600">
                             <XCircle className="w-5 h-5" />
                           </div>
@@ -548,9 +683,10 @@ export default function AdminDashboardPage() {
                 <CheckCircle className="w-4 h-4" /> {loadingReqId === viewingPayload.id ? "Applying..." : "Approve & Apply Live"}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -21,9 +21,15 @@ if (redisUrl && redisToken) {
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
-  // EXCEPTION: Always allow Next.js internal static files, APIs, and images to pass immediately.
-  // This prevents the middleware from blocking background session updates.
-  if (path.startsWith('/_next') || path.startsWith('/static') || path.match(/\.(png|jpg|jpeg|gif|svg|ico|webp)$/)) {
+  // EXCEPTION: Allow Next.js internal static files, PWA assets (sw.js, manifest.json), and images immediately.
+  if (
+    path.startsWith('/_next') ||
+    path.startsWith('/static') ||
+    path === '/sw.js' ||
+    path === '/manifest.json' ||
+    path === '/robots.txt' ||
+    path.match(/\.(png|jpg|jpeg|gif|svg|ico|webp)$/)
+  ) {
     return NextResponse.next();
   }
 
@@ -166,18 +172,34 @@ export async function proxy(request: NextRequest) {
       headers: requestHeaders,
     },
   });
+
+  const cspDirectives = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https:",
+    "connect-src 'self' https://fcm.googleapis.com https://*.notify.windows.com https://*.push.apple.com",
+    "frame-src 'self' https://www.instagram.com https://instagram.com https://www.youtube.com https://www.youtube-nocookie.com https://drive.google.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+
   response.headers.set('X-DNS-Prefetch-Control', 'on');
   response.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
-  response.headers.set('X-XSS-Protection', '1; mode=block');
   response.headers.set('X-Frame-Options', 'SAMEORIGIN');
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+  response.headers.set('Content-Security-Policy', cspDirectives);
 
   return response;
 }
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.json|robots\\.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

@@ -3,13 +3,14 @@
 import { useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import { Sparkles, UserCheck, Shield, Lock, Loader2, LayoutDashboard } from "lucide-react";
 import ProfileMenu from "@/components/ProfileMenu";
 import { useSession } from "next-auth/react";
 
 export default function Navbar() {
   const router = useRouter();
+  const pathname = usePathname();
   const { data: session, status } = useSession();
 
   // Secret Door 1: Keyboard Shortcut 'Ctrl + Shift + A' or 'Alt + A'
@@ -30,6 +31,11 @@ export default function Navbar() {
     if (session?.user?.role === "EXECUTIVE") return "/executive/dashboard";
     return "/dashboard";
   };
+
+  // Dedicated Admin Workspace uses its own Unified Command Sidebar + Topbar
+  if (pathname?.startsWith("/admin")) {
+    return null;
+  }
 
   return (
     <header className="sticky top-2 sm:top-3 z-50 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8">
